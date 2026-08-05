@@ -220,6 +220,12 @@ m_p25WhiteList(),
 m_p25OverrideUID(false),
 m_p25RemoteGateway(false),
 m_p25SoftId(false),
+m_p25APRSEnabled(false),
+m_p25APRSSuffix(7U),
+m_p25APRSSymbol("/["),
+m_p25APRSComment("P25 via MMDVM"),
+m_p25APRSInterval(60U),
+m_p25APRSExpired(false),
 m_p25TXHang(5U),
 #endif
 m_p25ModeHang(10U),
@@ -896,6 +902,18 @@ bool CConf::read()
 				m_p25RemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "SoftId") == 0)
 				m_p25SoftId = ::atoi(value) == 1;
+			else if (::strcmp(key, "APRS") == 0)
+				m_p25APRSEnabled = ::atoi(value) == 1;
+			else if (::strcmp(key, "APRSSuffix") == 0)
+				m_p25APRSSuffix = (unsigned int)::atoi(value);
+			else if (::strcmp(key, "APRSSymbol") == 0)
+				m_p25APRSSymbol = value;
+			else if (::strcmp(key, "APRSComment") == 0)
+				m_p25APRSComment = value;
+			else if (::strcmp(key, "APRSInterval") == 0)
+				m_p25APRSInterval = (unsigned int)::atoi(value);
+			else if (::strcmp(key, "APRSExpired") == 0)
+				m_p25APRSExpired = ::atoi(value) == 1;
 			else if (::strcmp(key, "TXHang") == 0)
 				m_p25TXHang = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "ModeHang") == 0)
@@ -1755,6 +1773,36 @@ bool CConf::getP25RemoteGateway() const
 bool CConf::getP25SoftId() const
 {
 	return m_p25SoftId;
+}
+
+bool CConf::getP25APRSEnabled() const
+{
+	return m_p25APRSEnabled;
+}
+
+unsigned int CConf::getP25APRSSuffix() const
+{
+	return m_p25APRSSuffix;
+}
+
+std::string CConf::getP25APRSSymbol() const
+{
+	return m_p25APRSSymbol;
+}
+
+std::string CConf::getP25APRSComment() const
+{
+	return m_p25APRSComment;
+}
+
+unsigned int CConf::getP25APRSInterval() const
+{
+	return m_p25APRSInterval;
+}
+
+bool CConf::getP25APRSExpired() const
+{
+	return m_p25APRSExpired;
 }
 
 unsigned int CConf::getP25TXHang() const

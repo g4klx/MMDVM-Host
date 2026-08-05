@@ -78,7 +78,7 @@ static unsigned char softIdMultiply(unsigned char a, unsigned char b)
 	return result;
 }
 
-CP25Control::CP25Control(unsigned int nac, unsigned int id, bool selfOnly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CRSSIInterpolator* rssiMapper) :
+CP25Control::CP25Control(unsigned int nac, unsigned int id, bool selfOnly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CP25APRSWriter* aprs, CRSSIInterpolator* rssiMapper) :
 m_nac(nac),
 m_id(id),
 m_selfOnly(selfOnly),
@@ -113,6 +113,7 @@ m_netLSD(),
 m_softIdEnabled(softId),
 m_softId(),
 m_softIdPtr(0U),
+m_aprs(aprs),
 m_netLDU1(nullptr),
 m_netLDU2(nullptr),
 m_lastIMBE(nullptr),
@@ -155,6 +156,8 @@ m_enabled(true)
 
 CP25Control::~CP25Control()
 {
+	delete m_aprs;
+
 	delete[] m_netLDU1;
 	delete[] m_netLDU2;
 	delete[] m_lastIMBE;
@@ -333,6 +336,10 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 				m_rfLastLDU1 = m_rfData;
 			}
 */
+			// Must look at the link control before encodeLDU1 below rewrites it
+			if (m_aprs != nullptr)
+				checkEmbeddedGPS(data + 2U);
+
 			// Regenerate Sync
 			CSync::addP25Sync(data + 2U);
 
@@ -1116,6 +1123,42 @@ void CP25Control::createNetHeader()
 		addBusyBits(buffer + 2U, P25_HDR_FRAME_LENGTH_BITS, false, true);
 
 	writeQueueNet(buffer, P25_HDR_FRAME_LENGTH_BYTES + 2U);
+}
+
+// Motorola radios with "Send Location to Peer" enabled alternate the group
+// link control word with an embedded GPS word across the LDU1s of a voice
+// transmission: opcode 0x06, MFID 0x90, then a flags byte whose LSB marks the
+// position as stale, a sign bit and 23 bits of latitude in units of
+// 90/0x7FFFFF degrees, and a sign bit and 23 bits of longitude in units of
+// 180/0x7FFFFF degrees. Decode it and pass the position on for APRS.
+void CP25Control::checkEmbeddedGPS(const unsigned char* frame)
+{
+	unsigned char rs[9U];
+	bool ret = m_rfData.decodeLDU1Raw(frame, rs);
+	if (!ret)
+		return;
+
+	if ((rs[0U] != 0x06U) || (rs[1U] != 0x90U))
+		return;
+
+	bool expired = (rs[2U] & 0x01U) == 0x01U;
+	bool latSign = (rs[3U] & 0x80U) == 0x80U;
+	bool lonSign = (rs[6U] & 0x80U) == 0x80U;
+
+	unsigned int latRaw = ((rs[3U] & 0x7FU) << 16) | (rs[4U] << 8) | rs[5U];
+	unsigned int lonRaw = ((rs[6U] & 0x7FU) << 16) | (rs[7U] << 8) | rs[8U];
+
+	float latitude  = float(latRaw) * 90.0F  / 8388607.0F;
+	float longitude = float(lonRaw) * 180.0F / 8388607.0F;
+
+	if (latSign)
+		latitude = -latitude;
+	if (lonSign)
+		longitude = -longitude;
+
+	unsigned int srcId = m_rfData.getSrcId();
+
+	m_aprs->write(srcId, m_lookup->find(srcId), latitude, longitude, expired);
 }
 
 void CP25Control::setSoftId(const std::string& text)
