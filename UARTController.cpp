@@ -1,5 +1,5 @@
 /*
- *   Copyright (C) 2002-2004,2007-2011,2013,2014-2017,2019,2020,2021,2025 by Jonathan Naylor G4KLX
+ *   Copyright (C) 2002-2004,2007-2011,2013,2014-2017,2019,2020,2021,2025,2026 by Jonathan Naylor G4KLX
  *   Copyright (C) 1999-2001 by Thomas Sailor HB9JNX
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -33,7 +33,11 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <asm/termbits.h>
+#else
 #include <termios.h>
+#endif
 #endif
 
 
@@ -269,12 +273,76 @@ bool CUARTController::open()
 	return true;
 }
 
+#if defined(__linux__)
 bool CUARTController::setRaw()
 {
+	assert(m_fd != -1);
+
+	termios2 termios2;
+	if (::ioctl(m_fd, TCGETS2, &termios2) < 0) {
+		LogError("Cannot get the attributes for %s", m_device.c_str());
+		close();
+		return false;
+	}
+
+	termios2.c_iflag &= ~(IGNBRK | BRKINT | IGNPAR | PARMRK | INPCK);
+	termios2.c_iflag &= ~(ISTRIP | INLCR | IGNCR | ICRNL);
+	termios2.c_iflag &= ~(IXON | IXOFF | IXANY);
+
+	termios2.c_oflag &= ~(OPOST);
+
+	termios2.c_cflag &= ~(CSIZE | CSTOPB | PARENB | CRTSCTS);
+	termios2.c_cflag |=  (CS8 | CLOCAL | CREAD);
+
+	termios2.c_cflag &= ~(CBAUD);
+	termios2.c_cflag |=  (BOTHER);
+
+	termios2.c_cflag &= ~(CBAUD << IBSHIFT);
+	termios2.c_cflag |=  (BOTHER << IBSHIFT);
+
+	termios2.c_lflag &= ~(ISIG | ICANON | IEXTEN);
+	termios2.c_lflag &= ~(ECHO | ECHOE | ECHOK | ECHONL);
+
+	termios2.c_cc[VMIN]  = 0;
+	termios2.c_cc[VTIME] = 10;
+
+	termios2.c_ospeed = m_speed;
+	termios2.c_ispeed = m_speed;
+
+	if (::ioctl(m_fd, TCSETS2, &termios2) < 0) {
+		LogError("Cannot set the attributes for %s", m_device.c_str());
+		close();
+		return false;
+	}
+
+	if (m_assertRTS) {
+		unsigned int y;
+		if (::ioctl(m_fd, TIOCMGET, &y) < 0) {
+			LogError("Cannot get the control attributes for %s", m_device.c_str());
+			close();
+			return false;
+		}
+
+		y |= TIOCM_RTS;
+
+		if (::ioctl(m_fd, TIOCMSET, &y) < 0) {
+			LogError("Cannot set the control attributes for %s", m_device.c_str());
+			close();
+			return false;
+		}
+	}
+
+	return true;
+}
+#else
+bool CUARTController::setRaw()
+{
+	assert(m_fd != -1);
+
 	termios termios;
 	if (::tcgetattr(m_fd, &termios) < 0) {
 		LogError("Cannot get the attributes for %s", m_device.c_str());
-		::close(m_fd);
+		close();
 		return false;
 	}
 
@@ -357,20 +425,20 @@ bool CUARTController::setRaw()
 			break;
 #endif /*B460800*/
 #if defined(B500000)
-                case 500000U:
-                        ::cfsetospeed(&termios, B500000);
-                        ::cfsetispeed(&termios, B500000);
-                        break;
+		case 500000U:
+			::cfsetospeed(&termios, B500000);
+			::cfsetispeed(&termios, B500000);
+			break;
 #endif /*B500000*/
 		default:
 			LogError("Unsupported serial port speed - %u", m_speed);
-			::close(m_fd);
+			close();
 			return false;
 	}
 
 	if (::tcsetattr(m_fd, TCSANOW, &termios) < 0) {
 		LogError("Cannot set the attributes for %s", m_device.c_str());
-		::close(m_fd);
+		close();
 		return false;
 	}
 
@@ -378,7 +446,7 @@ bool CUARTController::setRaw()
 		unsigned int y;
 		if (::ioctl(m_fd, TIOCMGET, &y) < 0) {
 			LogError("Cannot get the control attributes for %s", m_device.c_str());
-			::close(m_fd);
+			close();
 			return false;
 		}
 
@@ -386,7 +454,7 @@ bool CUARTController::setRaw()
 
 		if (::ioctl(m_fd, TIOCMSET, &y) < 0) {
 			LogError("Cannot set the control attributes for %s", m_device.c_str());
-			::close(m_fd);
+			close();
 			return false;
 		}
 	}
@@ -394,13 +462,15 @@ bool CUARTController::setRaw()
 #if defined(__APPLE__)
 	setNonblock(false);
 #endif
-
 	return true;
 }
+#endif
 
 #if defined(__APPLE__)
 int CUARTController::setNonblock(bool nonblock)
 {
+	assert(m_fd != -1);
+
 	int flag = ::fcntl(m_fd, F_GETFL, 0);
 
 	if (nonblock)
@@ -460,7 +530,10 @@ int CUARTController::read(unsigned char* buffer, unsigned int length)
 	return length;
 }
 
-bool CUARTController::canWrite(){
+bool CUARTController::canWrite()
+{
+	assert(m_fd != -1);
+
 #if defined(__APPLE__)
 	fd_set wset;
 	FD_ZERO(&wset);
