@@ -35,6 +35,7 @@
 #include <unistd.h>
 #if defined(__linux__)
 #include <asm/termbits.h>
+#include <asm/ioctls.h>
 #else
 #include <termios.h>
 #endif
