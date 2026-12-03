@@ -40,11 +40,14 @@
 #include "Defines.h"
 #include "Timer.h"
 #include "Modem.h"
+#include "Mutex.h"
 #include "Conf.h"
 
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <vector>
+#include <deque>
 
 class CMMDVMHost
 {
@@ -182,6 +185,21 @@ private:
 	unsigned char*  m_serialBuffer;
 	unsigned int    m_serialStart;
 	unsigned int    m_serialLength;
+
+	// Messages from MQTT arrive on the MQTT library's own thread. They are
+	// queued here and acted on by the main loop, which is then the only
+	// thread to touch the modem and the host's state.
+	enum class MQTT_INPUT {
+		DISPLAY_IN,
+		QSO_INFO,
+		COMMAND
+	};
+
+	CMutex          m_mqttMutex;
+	std::deque<std::pair<MQTT_INPUT, std::vector<unsigned char>>> m_mqttQueue;
+
+	void queueMQTT(MQTT_INPUT type, const unsigned char* data, unsigned int length);
+	void processMQTT();
 
 	void readParams();
 	bool createModem();
