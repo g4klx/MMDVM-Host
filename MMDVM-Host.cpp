@@ -1233,6 +1233,8 @@ int CMMDVMHost::run()
 				m_modem->writeTransparentData(data, len);
 		}
 
+		processMQTT();
+
 		len = m_modem->readSerialData(data);
 		if (len > 0U)
 			m_mqtt->publish("display-out", data, len);
@@ -3320,7 +3322,7 @@ void CMMDVMHost::onCommand(const unsigned char* command, unsigned int length)
 	assert(host != nullptr);
 	assert(command != nullptr);
 
-	host->remoteControl(std::string((char*)command, length));
+	host->queueMQTT(MQTT_INPUT::COMMAND, command, length);
 }
 
 void CMMDVMHost::onDisplay(const unsigned char* message, unsigned int length)
@@ -3328,7 +3330,7 @@ void CMMDVMHost::onDisplay(const unsigned char* message, unsigned int length)
 	assert(host != nullptr);
 	assert(message != nullptr);
 
-	host->writeSerial(message, length);
+	host->queueMQTT(MQTT_INPUT::DISPLAY_IN, message, length);
 }
 
 void CMMDVMHost::onQSOInfo(const unsigned char* message, unsigned int length)
@@ -3336,8 +3338,51 @@ void CMMDVMHost::onQSOInfo(const unsigned char* message, unsigned int length)
 	assert(host != nullptr);
 	assert(message != nullptr);
 
-	if (host->m_modem != nullptr)
-		host->m_modem->writeQSOInfo(message, length);
+	host->queueMQTT(MQTT_INPUT::QSO_INFO, message, length);
+}
+
+// Called on the MQTT library's thread: the message is copied and queued
+// for the main loop.
+void CMMDVMHost::queueMQTT(MQTT_INPUT type, const unsigned char* data, unsigned int length)
+{
+	assert(data != nullptr);
+
+	if (length == 0U)
+		return;
+
+	std::vector<unsigned char> message(data, data + length);
+
+	m_mqttMutex.lock();
+	m_mqttQueue.push_back(std::make_pair(type, std::move(message)));
+	m_mqttMutex.unlock();
+}
+
+// Called by the main loop: the messages queued since the last pass, in
+// the order they arrived. The lock is held only to take the queue.
+void CMMDVMHost::processMQTT()
+{
+	std::deque<std::pair<MQTT_INPUT, std::vector<unsigned char>>> queue;
+
+	m_mqttMutex.lock();
+	queue.swap(m_mqttQueue);
+	m_mqttMutex.unlock();
+
+	for (const auto& entry : queue) {
+		const unsigned char* data = entry.second.data();
+		unsigned int length = (unsigned int)entry.second.size();
+
+		switch (entry.first) {
+			case MQTT_INPUT::DISPLAY_IN:
+				writeSerial(data, length);
+				break;
+			case MQTT_INPUT::QSO_INFO:
+				m_modem->writeQSOInfo(data, length);
+				break;
+			case MQTT_INPUT::COMMAND:
+				remoteControl(std::string((const char*)data, length));
+				break;
+		}
+	}
 }
 
 // WPSD: whether the lights' schedule has them dark now (local time).
