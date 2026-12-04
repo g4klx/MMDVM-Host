@@ -168,7 +168,7 @@ bool CDStarNetwork::writePoll(const char* text)
 {
 	assert(text != nullptr);
 
-	unsigned char buffer[40U];
+	unsigned char buffer[70U];
 
 	buffer[0] = 'D';
 	buffer[1] = 'S';
@@ -179,8 +179,14 @@ bool CDStarNetwork::writePoll(const char* text)
 
 	unsigned int length = (unsigned int)::strlen(text);
 
+	// Keep the poll text, and its nul, inside the buffer: a long version string
+	// (a build that appends its own tag) must not overflow it.
+	if (length > (sizeof(buffer) - 6U))
+		length = sizeof(buffer) - 6U;
+
 	// Include the nul at the end also
-	::memcpy(buffer + 5U, text, length + 1U);
+	::memcpy(buffer + 5U, text, length);
+	buffer[5U + length] = 0x00U;
 
 	// if (m_debug)
 	//	CUtils::dump(1U, "D-Star Network Poll Sent", buffer, 6U + length);
@@ -195,14 +201,14 @@ void CDStarNetwork::clock(unsigned int ms)
 		char text[60U];
 #if defined(_WIN32) || defined(_WIN64)
 		if (m_duplex)
-			::sprintf(text, "win_mmdvm-%s", m_version);
+			::snprintf(text, sizeof(text), "win_mmdvm-%s", m_version);
 		else
-			::sprintf(text, "win_mmdvm-dvmega-%s", m_version);
+			::snprintf(text, sizeof(text), "win_mmdvm-dvmega-%s", m_version);
 #else
 		if (m_duplex)
-			::sprintf(text, "linux_mmdvm-%s", m_version);
+			::snprintf(text, sizeof(text), "linux_mmdvm-%s", m_version);
 		else
-			::sprintf(text, "linux_mmdvm-dvmega-%s", m_version);
+			::snprintf(text, sizeof(text), "linux_mmdvm-dvmega-%s", m_version);
 #endif
 		writePoll(text);
 		m_pollTimer.start();
