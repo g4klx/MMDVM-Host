@@ -1,5 +1,5 @@
 /*
- *   Copyright (C) 2009-2014,2016,2019,2020,2021,2023,2024,2025 by Jonathan Naylor G4KLX
+ *   Copyright (C) 2009-2014,2016,2019,2020,2021,2023,2024,2025,2026 by Jonathan Naylor G4KLX
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -164,10 +164,8 @@ bool CDStarNetwork::writeData(const unsigned char* data, unsigned int length, un
 	return m_socket.write(buffer, length + 9U, m_addr, m_addrLen);
 }
 
-bool CDStarNetwork::writePoll(const char* text)
+bool CDStarNetwork::writePoll()
 {
-	assert(text != nullptr);
-
 	unsigned char buffer[40U];
 
 	buffer[0] = 'D';
@@ -176,6 +174,9 @@ bool CDStarNetwork::writePoll(const char* text)
 	buffer[3] = 'P';
 
 	buffer[4] = 0x0AU;				// Poll with text
+
+	char text[60U];
+	::sprintf(text, "mmdvm-%s", m_version);
 
 	unsigned int length = (unsigned int)::strlen(text);
 
@@ -192,19 +193,7 @@ void CDStarNetwork::clock(unsigned int ms)
 {
 	m_pollTimer.clock(ms);
 	if (m_pollTimer.hasExpired()) {
-		char text[60U];
-#if defined(_WIN32) || defined(_WIN64)
-		if (m_duplex)
-			::sprintf(text, "win_mmdvm-%s", m_version);
-		else
-			::sprintf(text, "win_mmdvm-dvmega-%s", m_version);
-#else
-		if (m_duplex)
-			::sprintf(text, "linux_mmdvm-%s", m_version);
-		else
-			::sprintf(text, "linux_mmdvm-dvmega-%s", m_version);
-#endif
-		writePoll(text);
+		writePoll();
 		m_pollTimer.start();
 	}
 

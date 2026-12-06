@@ -178,7 +178,7 @@ unsigned int CDMRTA::encode(const std::string& text, unsigned char* blocks)
 	}
 
 	// 31 characters fit in 7 bits, 27 in 8 bits.
-	unsigned int length = chars.size();
+	unsigned int length = (unsigned int)chars.size();
 	if (length == 0U || length > (sevenBit ? 31U : 27U))
 		return 0U;
 
