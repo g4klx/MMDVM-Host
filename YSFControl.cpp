@@ -30,6 +30,7 @@ CYSFControl::CYSFControl(const std::string& callsign, bool selfOnly, CYSFNetwork
 m_callsign(nullptr),
 m_selfCallsign(nullptr),
 m_selfOnly(selfOnly),
+m_whiteList(),
 m_network(network),
 m_duplex(duplex),
 m_lowDeviation(lowDeviation),
@@ -1127,7 +1128,24 @@ void CYSFControl::writeNetwork(const unsigned char *data, unsigned int count)
 
 bool CYSFControl::checkCallsign(const unsigned char* callsign) const
 {
-	return ::memcmp(callsign, m_selfCallsign, ::strlen((char*)m_selfCallsign)) == 0;
+	if (::memcmp(callsign, m_selfCallsign, ::strlen((char*)m_selfCallsign)) == 0)
+		return true;
+
+	// A whole callsign: the entry, then the end of the field, a space or a suffix (-, /)
+	for (const auto& entry : m_whiteList) {
+		size_t len = entry.size();
+		if (len == 0U || len > YSF_CALLSIGN_LENGTH || ::memcmp(callsign, entry.c_str(), len) != 0)
+			continue;
+		if (len == YSF_CALLSIGN_LENGTH || callsign[len] == ' ' || callsign[len] == '-' || callsign[len] == '/')
+			return true;
+	}
+
+	return false;
+}
+
+void CYSFControl::setWhiteList(const std::vector<std::string>& whiteList)
+{
+	m_whiteList = whiteList;
 }
 
 void CYSFControl::processNetCallsigns(const unsigned char* data, unsigned char dgid)

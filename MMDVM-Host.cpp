@@ -756,6 +756,11 @@ int CMMDVMHost::run()
 		LogInfo("    Mode Hang: %us", m_ysfRFModeHang);
 
 		m_ysf = new CYSFControl(m_callsign, selfOnly, m_ysfNetwork, m_timeout, m_duplex, lowDeviation, remoteGateway, rssi);
+
+		std::vector<std::string> ysfWhiteList = m_conf.getFusionWhiteList();
+		if (ysfWhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)ysfWhiteList.size());
+		m_ysf->setWhiteList(ysfWhiteList);
 	}
 #endif
 
@@ -781,6 +786,11 @@ int CMMDVMHost::run()
 		LogInfo("    Mode Hang: %us", m_p25RFModeHang);
 
 		m_p25 = new CP25Control(nac, id, selfOnly, uidOverride, m_p25Network, m_timeout, m_duplex, m_dmrLookup, remoteGateway, softId, rssi);
+
+		std::vector<unsigned int> p25WhiteList = m_conf.getP25WhiteList();
+		if (p25WhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)p25WhiteList.size());
+		m_p25->setWhiteList(p25WhiteList);
 	}
 #endif
 
@@ -815,6 +825,11 @@ int CMMDVMHost::run()
 		unsigned int jitter = m_conf.getNXDNNetworkJitter();
 
 		m_nxdn = new CNXDNControl(ran, id, selfOnly, m_nxdnNetwork, m_timeout, m_duplex, remoteGateway, jitter, m_nxdnLookup, rssi);
+
+		std::vector<unsigned int> nxdnWhiteList = m_conf.getNXDNWhiteList();
+		if (nxdnWhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)nxdnWhiteList.size());
+		m_nxdn->setWhiteList(nxdnWhiteList);
 	}
 #endif
 

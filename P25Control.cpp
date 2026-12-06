@@ -28,6 +28,7 @@
 
 #if defined(USE_P25)
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -81,6 +82,7 @@ CP25Control::CP25Control(unsigned int nac, unsigned int id, bool selfOnly, bool 
 m_nac(nac),
 m_id(id),
 m_selfOnly(selfOnly),
+m_whiteList(),
 m_uidOverride(uidOverride),
 m_remoteGateway(remoteGateway),
 m_network(network),
@@ -285,21 +287,8 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 
 			unsigned int srcId = m_rfData.getSrcId();
 
-			if (m_selfOnly) {
-				if (m_id > 99999999U) {		// Check that the Config DMR-ID is bigger than 8 digits
-					if (srcId != m_id / 100U)
-						return false;
-				}
-
-				else if (m_id > 9999999U) {	// Check that the Config DMR-ID is bigger than 7 digits
-					if (srcId != m_id / 10U)
-						return false;
-				}
-
-				else if (srcId != m_id) {	// All other cases
-					return false;
-				}
-			}
+			if (m_selfOnly && !isAllowed(srcId))
+				return false;
 
 			if (!m_uidOverride) {
 				bool found = m_lookup->exists(srcId);
@@ -1323,6 +1312,25 @@ void CP25Control::createNetTerminator()
 	m_networkWatchdog.stop();
 	m_netData.reset();
 	m_netState = RPT_NET_STATE::IDLE;
+}
+
+// With Self Only on: the station's own ID, or one on the white list.
+bool CP25Control::isAllowed(unsigned int srcId) const
+{
+	bool own;
+	if (m_id > 99999999U)			// Check that the Config DMR-ID is bigger than 8 digits
+		own = srcId == m_id / 100U;
+	else if (m_id > 9999999U)		// Check that the Config DMR-ID is bigger than 7 digits
+		own = srcId == m_id / 10U;
+	else
+		own = srcId == m_id;
+
+	return own || (std::find(m_whiteList.begin(), m_whiteList.end(), srcId) != m_whiteList.end());
+}
+
+void CP25Control::setWhiteList(const std::vector<unsigned int>& whiteList)
+{
+	m_whiteList = whiteList;
 }
 
 bool CP25Control::isBusy() const

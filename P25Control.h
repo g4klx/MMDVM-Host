@@ -35,6 +35,7 @@
 #if defined(USE_P25)
 
 #include <cstdio>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -42,6 +43,9 @@ class CP25Control {
 public:
 	CP25Control(unsigned int nac, unsigned int id, bool selfOly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CRSSIInterpolator* rssiMapper);
 	~CP25Control();
+
+	// IDs let in as well as the station's own while Self Only is on.
+	void setWhiteList(const std::vector<unsigned int>& whiteList);
 
 	bool writeModem(unsigned char* data, unsigned int len);
 
@@ -57,6 +61,9 @@ private:
 	unsigned int               m_nac;
 	unsigned int               m_id;
 	bool                       m_selfOnly;
+	std::vector<unsigned int>  m_whiteList;
+
+	bool isAllowed(unsigned int srcId) const;
 	bool                       m_uidOverride;
 	bool                       m_remoteGateway;
 	CP25Network*               m_network;

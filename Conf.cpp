@@ -205,6 +205,7 @@ m_fusionEnabled(false),
 m_fusionLowDeviation(false),
 m_fusionRemoteGateway(false),
 m_fusionSelfOnly(false),
+m_fusionWhiteList(),
 m_fusionTXHang(4U),
 #endif
 m_fusionModeHang(10U),
@@ -215,6 +216,7 @@ m_p25Id(0U),
 #if defined(USE_P25)
 m_p25NAC(0x293U),
 m_p25SelfOnly(false),
+m_p25WhiteList(),
 m_p25OverrideUID(false),
 m_p25RemoteGateway(false),
 m_p25SoftId(false),
@@ -226,6 +228,7 @@ m_nxdnEnabled(false),
 m_nxdnId(0U),
 m_nxdnRAN(1U),
 m_nxdnSelfOnly(false),
+m_nxdnWhiteList(),
 m_nxdnRemoteGateway(false),
 m_nxdnTXHang(5U),
 #endif
@@ -852,6 +855,17 @@ bool CConf::read()
 				m_fusionRemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_fusionSelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					if (::strlen(p) > 0U) {
+						for (unsigned int i = 0U; p[i] != 0; i++)
+							p[i] = ::toupper(p[i]);
+						m_fusionWhiteList.push_back(std::string(p));
+					}
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "TXHang") == 0)
 				m_fusionTXHang = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "ModeHang") == 0)
@@ -869,6 +883,15 @@ bool CConf::read()
 				m_p25OverrideUID = ::atoi(value) == 1;
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_p25SelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					unsigned int id = (unsigned int)::atoi(p);
+					if (id > 0U)
+						m_p25WhiteList.push_back(id);
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "RemoteGateway") == 0)
 				m_p25RemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "SoftId") == 0)
@@ -888,6 +911,15 @@ bool CConf::read()
 				m_nxdnRAN = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_nxdnSelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					unsigned int id = (unsigned int)::atoi(p);
+					if (id > 0U && id <= 65535U)
+						m_nxdnWhiteList.push_back(id);
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "RemoteGateway") == 0)
 				m_nxdnRemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "TXHang") == 0)
@@ -1673,6 +1705,11 @@ bool CConf::getFusionSelfOnly() const
 	return m_fusionSelfOnly;
 }
 
+std::vector<std::string> CConf::getFusionWhiteList() const
+{
+	return m_fusionWhiteList;
+}
+
 unsigned int CConf::getFusionModeHang() const
 {
 	return m_fusionModeHang;
@@ -1703,6 +1740,11 @@ bool CConf::getP25OverrideUID() const
 bool CConf::getP25SelfOnly() const
 {
 	return m_p25SelfOnly;
+}
+
+std::vector<unsigned int> CConf::getP25WhiteList() const
+{
+	return m_p25WhiteList;
 }
 
 bool CConf::getP25RemoteGateway() const
@@ -1745,6 +1787,11 @@ unsigned int CConf::getNXDNRAN() const
 bool CConf::getNXDNSelfOnly() const
 {
 	return m_nxdnSelfOnly;
+}
+
+std::vector<unsigned int> CConf::getNXDNWhiteList() const
+{
+	return m_nxdnWhiteList;
 }
 
 bool CConf::getNXDNRemoteGateway() const
