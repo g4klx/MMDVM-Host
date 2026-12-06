@@ -241,6 +241,7 @@ m_nxdnEnabled(false),
 m_pocsagEnabled(false),
 m_fmEnabled(false),
 m_listenOnly(false),
+m_transmitOff(false),
 m_cwIdTime(0U),
 #if defined(USE_DMR) || defined(USE_P25)
 m_dmrLookup(nullptr),
@@ -1056,6 +1057,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasDStarSpace();
 			if (ret) {
 				len = m_dstar->readModem(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_dstarNetModeHang);
@@ -1077,6 +1080,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasDMRSpace1();
 			if (ret) {
 				len = m_dmr->readModemSlot1(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_dmrNetModeHang);
@@ -1099,6 +1104,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasDMRSpace2();
 			if (ret) {
 				len = m_dmr->readModemSlot2(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_dmrNetModeHang);
@@ -1125,6 +1132,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasYSFSpace();
 			if (ret) {
 				len = m_ysf->readModem(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_ysfNetModeHang);
@@ -1146,6 +1155,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasP25Space();
 			if (ret) {
 				len = m_p25->readModem(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_p25NetModeHang);
@@ -1167,6 +1178,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasNXDNSpace();
 			if (ret) {
 				len = m_nxdn->readModem(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_nxdnNetModeHang);
@@ -1188,6 +1201,8 @@ int CMMDVMHost::run()
 			ret = m_modem->hasPOCSAGSpace();
 			if (ret) {
 				len = m_pocsag->readModem(data);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_pocsagNetModeHang);
@@ -1209,6 +1224,8 @@ int CMMDVMHost::run()
 			unsigned int space = m_modem->getFMSpace();
 			if (space > 0U) {
 				len = m_fm->readModem(data, space);
+				if (m_transmitOff)
+					len = 0U;
 				if (len > 0U) {
 					if (m_mode == MODE_IDLE) {
 						m_modeTimer.setTimeout(m_fmNetModeHang);
@@ -2836,6 +2853,20 @@ void CMMDVMHost::removeLockFile() const
 		::remove(m_lockFileName.c_str());
 }
 
+// Transmit off: RF is still heard and sent to the networks, but nothing
+// is transmitted (what the networks send is dropped), until it is on
+// again. Unlike listen-only, the networks stay on.
+void CMMDVMHost::setTransmitOff(bool off)
+{
+	if (off == m_transmitOff)
+		return;
+
+	m_transmitOff = off;
+	m_modem->setTXInhibit(off || m_listenOnly);
+
+	LogMessage("Transmit is %s", off ? "off" : "on");
+}
+
 // Listen-only: RF is still heard (and published), but nothing is
 // transmitted and every network is off, until turned off again.
 bool g_listenOnly = false;
@@ -2847,7 +2878,7 @@ void CMMDVMHost::setListenOnly(bool on)
 
 	m_listenOnly = on;
 	g_listenOnly = on;
-	m_modem->setTXInhibit(on);
+	m_modem->setTXInhibit(on || m_transmitOff);
 
 #if defined(USE_DSTAR)
 	if (m_dstarNetwork != nullptr)
@@ -3107,6 +3138,12 @@ void CMMDVMHost::remoteControl(const std::string& commandString)
 			break;
 		case REMOTE_COMMAND::LISTEN_OFF:
 			setListenOnly(false);
+			break;
+		case REMOTE_COMMAND::TRANSMIT_OFF:
+			setTransmitOff(true);
+			break;
+		case REMOTE_COMMAND::TRANSMIT_ON:
+			setTransmitOff(false);
 			break;
 		default:
 			break;

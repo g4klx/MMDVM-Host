@@ -179,6 +179,15 @@ REMOTE_COMMAND CRemoteControl::getCommand(const std::string& command)
 			m_command = REMOTE_COMMAND::LISTEN_OFF;
 		else
 			reply = "KO";
+	} else if (m_args.at(0U) == "transmit" && m_args.size() >= 2U) {
+		// "transmit off" (hear RF and send it to the networks, but never
+		// transmit) or "transmit on"
+		if (m_args.at(1U) == "off")
+			m_command = REMOTE_COMMAND::TRANSMIT_OFF;
+		else if (m_args.at(1U) == "on")
+			m_command = REMOTE_COMMAND::TRANSMIT_ON;
+		else
+			reply = "KO";
 	} else if (m_args.at(0U) == "lights") {
 		// WPSD: "lights": the lights' settings read again and sent.
 		m_command = REMOTE_COMMAND::LIGHTS;

@@ -63,6 +63,7 @@ public:
 
 private:
 	void setListenOnly(bool on);
+	void setTransmitOff(bool off);
 	bool lightsDarkNow();
 	CConf           m_conf;
 	CModem*         m_modem;
@@ -166,6 +167,7 @@ private:
 	bool            m_pocsagEnabled;
 	bool            m_fmEnabled;
 	bool            m_listenOnly;
+	bool            m_transmitOff;
 	unsigned int    m_cwIdTime;
 #if defined(USE_DMR) || defined(USE_P25)
 	CDMRLookup*     m_dmrLookup;
