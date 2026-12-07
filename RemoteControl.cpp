@@ -88,6 +88,10 @@ REMOTE_COMMAND CRemoteControl::getCommand(const std::string& command)
 		else if (m_args.at(1U) == "nxdn")
 			m_command = REMOTE_COMMAND::MODE_NXDN;
 #endif
+#if defined(USE_DPMR)
+		else if (m_args.at(1U) == "dpmr")
+			m_command = REMOTE_COMMAND::MODE_DPMR;
+#endif
 		else
 			reply = "KO";
 	} else if (m_args.at(0U) == "enable" && m_args.size() >= ENABLE_ARGS) {
@@ -114,6 +118,11 @@ REMOTE_COMMAND CRemoteControl::getCommand(const std::string& command)
 #if defined(USE_NXDN)
 		if (m_args.at(1U) == "nxdn")
 			m_command = REMOTE_COMMAND::ENABLE_NXDN;
+		else
+#endif
+#if defined(USE_DPMR)
+		if (m_args.at(1U) == "dpmr")
+			m_command = REMOTE_COMMAND::ENABLE_DPMR;
 		else
 #endif
 #if defined(USE_FM)
@@ -148,6 +157,11 @@ REMOTE_COMMAND CRemoteControl::getCommand(const std::string& command)
 			m_command = REMOTE_COMMAND::DISABLE_NXDN;
 		else
 #endif
+#if defined(USE_DPMR)
+		if (m_args.at(1U) == "dpmr")
+			m_command = REMOTE_COMMAND::DISABLE_DPMR;
+		else
+#endif
 #if defined(USE_FM)
 		if (m_args.at(1U) == "fm")
 			m_command = REMOTE_COMMAND::DISABLE_FM;
@@ -177,6 +191,15 @@ REMOTE_COMMAND CRemoteControl::getCommand(const std::string& command)
 			m_command = REMOTE_COMMAND::LISTEN_ON;
 		else if (m_args.at(1U) == "off")
 			m_command = REMOTE_COMMAND::LISTEN_OFF;
+		else
+			reply = "KO";
+	} else if (m_args.at(0U) == "transmit" && m_args.size() >= 2U) {
+		// "transmit off" (hear RF and send it to the networks, but never
+		// transmit) or "transmit on"
+		if (m_args.at(1U) == "off")
+			m_command = REMOTE_COMMAND::TRANSMIT_OFF;
+		else if (m_args.at(1U) == "on")
+			m_command = REMOTE_COMMAND::TRANSMIT_ON;
 		else
 			reply = "KO";
 	} else if (m_args.at(0U) == "lights") {
@@ -250,6 +273,9 @@ unsigned int CRemoteControl::getArgCount() const
 #if defined(USE_NXDN)
 		case REMOTE_COMMAND::MODE_NXDN:
 #endif
+#if defined(USE_DPMR)
+		case REMOTE_COMMAND::MODE_DPMR:
+#endif
 			return (unsigned int)m_args.size() - SET_MODE_ARGS;
 #if defined(USE_POCSAG)
 		case REMOTE_COMMAND::PAGE:
@@ -284,6 +310,9 @@ std::string CRemoteControl::getArgString(unsigned int n) const
 #endif
 #if defined(USE_NXDN)
 		case REMOTE_COMMAND::MODE_NXDN:
+#endif
+#if defined(USE_DPMR)
+		case REMOTE_COMMAND::MODE_DPMR:
 #endif
 			n += SET_MODE_ARGS;
 			break;

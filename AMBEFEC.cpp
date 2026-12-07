@@ -442,7 +442,7 @@ const unsigned int PRNG_TABLE[] = {
 	0xECDB0FU, 0xB542DAU, 0x9E5131U, 0xC7ABA5U, 0x8C38FEU, 0x97010BU, 0xDED290U, 0xA4CC7DU, 0xAD3D2EU, 0xF6B6B3U, 
 	0xF9A540U, 0x205ED9U, 0x634EB6U, 0x5A9567U, 0x11A6D8U, 0x0B3F09U};
 
-#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN)
+#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN) || defined(USE_DPMR)
 const unsigned int DMR_A_TABLE[] = { 0U,  4U,  8U, 12U, 16U, 20U, 24U, 28U, 32U, 36U, 40U, 44U,
 									48U, 52U, 56U, 60U, 64U, 68U,  1U,  5U,  9U, 13U, 17U, 21U};
 const unsigned int DMR_B_TABLE[] = {25U, 29U, 33U, 37U, 41U, 45U, 49U, 53U, 57U, 61U, 65U, 69U,
@@ -576,6 +576,50 @@ unsigned int CAMBEFEC::regenerateDMR(unsigned char* bytes) const
 		WRITE_BIT(bytes, c2Pos, c2 & MASK);
 		WRITE_BIT(bytes, c3Pos, c3 & MASK);
 	}
+
+	return errors;
+}
+#endif
+
+#if defined(USE_DPMR)
+unsigned int CAMBEFEC::regenerateDPMR(unsigned char* bytes) const
+{
+	assert(bytes != nullptr);
+
+	unsigned int a = 0U;
+	unsigned int MASK = 0x800000U;
+	for (unsigned int i = 0U; i < 24U; i++, MASK >>= 1) {
+		if (READ_BIT(bytes, DMR_A_TABLE[i]))
+			a |= MASK;
+	}
+
+	unsigned int b = 0U;
+	MASK = 0x400000U;
+	for (unsigned int i = 0U; i < 23U; i++, MASK >>= 1) {
+		if (READ_BIT(bytes, DMR_B_TABLE[i]))
+			b |= MASK;
+	}
+
+	unsigned int c = 0U;
+	MASK = 0x1000000U;
+	for (unsigned int i = 0U; i < 25U; i++, MASK >>= 1) {
+		if (READ_BIT(bytes, DMR_C_TABLE[i]))
+			c |= MASK;
+	}
+
+	unsigned int errors = regenerateDMR(a, b, c);
+
+	MASK = 0x800000U;
+	for (unsigned int i = 0U; i < 24U; i++, MASK >>= 1)
+		WRITE_BIT(bytes, DMR_A_TABLE[i], a & MASK);
+
+	MASK = 0x400000U;
+	for (unsigned int i = 0U; i < 23U; i++, MASK >>= 1)
+		WRITE_BIT(bytes, DMR_B_TABLE[i], b & MASK);
+
+	MASK = 0x1000000U;
+	for (unsigned int i = 0U; i < 25U; i++, MASK >>= 1)
+		WRITE_BIT(bytes, DMR_C_TABLE[i], c & MASK);
 
 	return errors;
 }
@@ -839,7 +883,7 @@ unsigned int CAMBEFEC::regenerateDStar(unsigned int& a, unsigned int& b) const
 }
 #endif
 
-#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN)
+#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN) || defined(USE_DPMR)
 unsigned int CAMBEFEC::regenerateDMR(unsigned int& a, unsigned int& b, unsigned int& c) const
 {
 	unsigned int orig_a = a;

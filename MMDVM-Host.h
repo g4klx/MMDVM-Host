@@ -25,11 +25,13 @@
 #include "POCSAGControl.h"
 #include "DStarNetwork.h"
 #include "NXDNNetwork.h"
+#include "DPMRNetwork.h"
 #include "DStarControl.h"
 #include "DMRControl.h"
 #include "YSFControl.h"
 #include "P25Control.h"
 #include "NXDNControl.h"
+#include "DPMRControl.h"
 #include "NXDNLookup.h"
 #include "YSFNetwork.h"
 #include "P25Network.h"
@@ -63,6 +65,7 @@ public:
 
 private:
 	void setListenOnly(bool on);
+	void setTransmitOff(bool off);
 	bool lightsDarkNow();
 	CConf           m_conf;
 	CModem*         m_modem;
@@ -84,6 +87,9 @@ private:
 #if defined(USE_NXDN)
 	CNXDNControl*   m_nxdn;
 #endif
+#if defined(USE_DPMR)
+	CDPMRControl*   m_dpmr;
+#endif
 #if defined(USE_POCSAG)
 	CPOCSAGControl* m_pocsag;
 #endif
@@ -104,6 +110,9 @@ private:
 #endif
 #if defined(USE_NXDN)
 	INXDNNetwork*   m_nxdnNetwork;
+#endif
+#if defined(USE_DPMR)
+	CDPMRNetwork*   m_dpmrNetwork;
 #endif
 #if defined(USE_POCSAG)
 	CPOCSAGNetwork* m_pocsagNetwork;
@@ -127,6 +136,9 @@ private:
 #if defined(USE_NXDN)
 	unsigned int    m_nxdnRFModeHang;
 #endif
+#if defined(USE_DPMR)
+	unsigned int    m_dpmrRFModeHang;
+#endif
 #if defined(USE_FM)
 	unsigned int    m_fmRFModeHang;
 #endif
@@ -144,6 +156,9 @@ private:
 #endif
 #if defined(USE_NXDN)
 	unsigned int    m_nxdnNetModeHang;
+#endif
+#if defined(USE_DPMR)
+	unsigned int    m_dpmrNetModeHang;
 #endif
 #if defined(USE_POCSAG)
 	unsigned int    m_pocsagNetModeHang;
@@ -163,11 +178,13 @@ private:
 	bool            m_ysfEnabled;
 	bool            m_p25Enabled;
 	bool            m_nxdnEnabled;
+	bool            m_dpmrEnabled;
 	bool            m_pocsagEnabled;
 	bool            m_fmEnabled;
 	bool            m_listenOnly;
+	bool            m_transmitOff;
 	unsigned int    m_cwIdTime;
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 	CDMRLookup*     m_dmrLookup;
 #endif
 #if defined(USE_NXDN)
@@ -217,6 +234,9 @@ private:
 #endif
 #if defined(USE_NXDN)
 	bool createNXDNNetwork();
+#endif
+#if defined(USE_DPMR)
+	bool createDPMRNetwork();
 #endif
 #if defined(USE_POCSAG)
 	bool createPOCSAGNetwork();

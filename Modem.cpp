@@ -22,6 +22,7 @@
 #include "YSFDefines.h"
 #include "P25Defines.h"
 #include "NXDNDefines.h"
+#include "DPMRDefines.h"
 #include "POCSAGDefines.h"
 #include "Thread.h"
 #include "Modem.h"
@@ -89,6 +90,13 @@ const unsigned char MMDVM_NXDN_DATA   = 0x40U;
 const unsigned char MMDVM_NXDN_LOST   = 0x41U;
 #endif
 
+#if defined(USE_DPMR)
+const unsigned char MMDVM_DPMR_HEADER = 0x35U;
+const unsigned char MMDVM_DPMR_DATA   = 0x36U;
+const unsigned char MMDVM_DPMR_LOST   = 0x37U;
+const unsigned char MMDVM_DPMR_EOT    = 0x38U;
+#endif
+
 #if defined(USE_POCSAG)
 const unsigned char MMDVM_POCSAG_DATA = 0x50U;
 #endif
@@ -129,6 +137,7 @@ const unsigned char CAP1_YSF    = 0x04U;
 const unsigned char CAP1_P25    = 0x08U;
 const unsigned char CAP1_NXDN   = 0x10U;
 const unsigned char CAP1_FM     = 0x40U;
+const unsigned char CAP1_DPMR   = 0x80U;
 const unsigned char CAP2_POCSAG = 0x01U;
 
 CModem::CModem(bool duplex, bool rxInvert, bool txInvert, bool pttInvert, unsigned int txDelay, unsigned int dmrDelay, bool useCOSAsLockout, bool trace, bool debug) :
@@ -145,6 +154,9 @@ m_p25TXHang(5U),
 #endif
 #if defined(USE_NXDN)
 m_nxdnTXHang(5U),
+#endif
+#if defined(USE_DPMR)
+m_dpmrTXHang(5U),
 #endif
 m_duplex(duplex),
 m_rxInvert(rxInvert),
@@ -170,6 +182,9 @@ m_p25TXLevel(0.0F),
 #endif
 #if defined(USE_NXDN)
 m_nxdnTXLevel(0.0F),
+#endif
+#if defined(USE_DPMR)
+m_dpmrTXLevel(0.0F),
 #endif
 #if defined(USE_POCSAG)
 m_pocsagTXLevel(0.0F),
@@ -202,6 +217,9 @@ m_p25Enabled(false),
 #endif
 #if defined(USE_NXDN)
 m_nxdnEnabled(false),
+#endif
+#if defined(USE_DPMR)
+m_dpmrEnabled(false),
 #endif
 #if defined(USE_POCSAG)
 m_pocsagEnabled(false),
@@ -239,6 +257,10 @@ m_txP25Data(1000U, "Modem TX P25"),
 m_rxNXDNData(1000U, "Modem RX NXDN"),
 m_txNXDNData(1000U, "Modem TX NXDN"),
 #endif
+#if defined(USE_DPMR)
+m_rxDPMRData(1000U, "Modem RX dPMR"),
+m_txDPMRData(1000U, "Modem TX dPMR"),
+#endif
 #if defined(USE_POCSAG)
 m_txPOCSAGData(1000U, "Modem TX POCSAG"),
 #endif
@@ -269,6 +291,9 @@ m_p25Space(0U),
 #endif
 #if defined(USE_NXDN)
 m_nxdnSpace(0U),
+#endif
+#if defined(USE_DPMR)
+m_dpmrSpace(0U),
 #endif
 #if defined(USE_POCSAG)
 m_pocsagSpace(0U),
@@ -375,7 +400,7 @@ void CModem::setRFParams(unsigned int rxFrequency, int rxOffset, unsigned int tx
 #endif
 }
 
-void CModem::setModeParams(bool dstarEnabled, bool dmrEnabled, bool ysfEnabled, bool p25Enabled, bool nxdnEnabled, bool pocsagEnabled, bool fmEnabled)
+void CModem::setModeParams(bool dstarEnabled, bool dmrEnabled, bool ysfEnabled, bool p25Enabled, bool nxdnEnabled, bool dpmrEnabled, bool pocsagEnabled, bool fmEnabled)
 {
 #if defined(USE_DSTAR)
 	m_dstarEnabled  = dstarEnabled;
@@ -392,6 +417,9 @@ void CModem::setModeParams(bool dstarEnabled, bool dmrEnabled, bool ysfEnabled, 
 #if defined(USE_NXDN)
 	m_nxdnEnabled   = nxdnEnabled;
 #endif
+#if defined(USE_DPMR)
+	m_dpmrEnabled   = dpmrEnabled;
+#endif
 #if defined(USE_POCSAG)
 	m_pocsagEnabled = pocsagEnabled;
 #endif
@@ -400,7 +428,7 @@ void CModem::setModeParams(bool dstarEnabled, bool dmrEnabled, bool ysfEnabled, 
 #endif
 }
 
-void CModem::setLevels(float rxLevel, float cwIdTXLevel, float dstarTXLevel, float dmrTXLevel, float ysfTXLevel, float p25TXLevel, float nxdnTXLevel, float pocsagTXLevel, float fmTXLevel)
+void CModem::setLevels(float rxLevel, float cwIdTXLevel, float dstarTXLevel, float dmrTXLevel, float ysfTXLevel, float p25TXLevel, float nxdnTXLevel, float dpmrTXLevel, float pocsagTXLevel, float fmTXLevel)
 {
 	m_rxLevel       = rxLevel;
 	m_cwIdTXLevel   = cwIdTXLevel;
@@ -418,6 +446,9 @@ void CModem::setLevels(float rxLevel, float cwIdTXLevel, float dstarTXLevel, flo
 #endif
 #if defined(USE_NXDN)
 	m_nxdnTXLevel   = nxdnTXLevel;
+#endif
+#if defined(USE_DPMR)
+	m_dpmrTXLevel   = dpmrTXLevel;
 #endif
 #if defined(USE_POCSAG)
 	m_pocsagTXLevel = pocsagTXLevel;
@@ -464,6 +495,13 @@ void CModem::setNXDNParams(unsigned int txHang)
 }
 #endif
 
+#if defined(USE_DPMR)
+void CModem::setDPMRParams(unsigned int txHang)
+{
+	m_dpmrTXHang = txHang;
+}
+#endif
+
 void CModem::setTransparentDataParams(unsigned int sendFrameType)
 {
     m_sendTransparentDataFrameType = sendFrameType;
@@ -471,6 +509,9 @@ void CModem::setTransparentDataParams(unsigned int sendFrameType)
 
 bool CModem::open()
 {
+	// A failed open only closes the port, never deletes it: the modem
+	// reset in clock() calls open() again until the modem answers, and
+	// the destructor deletes the port.
 	::LogMessage("Opening the MMDVM");
 
 	bool ret = m_port->open();
@@ -480,8 +521,6 @@ bool CModem::open()
 	ret = readVersion();
 	if (!ret) {
 		m_port->close();
-		delete m_port;
-		m_port = nullptr;
 		return false;
 	} else {
 		/* Stopping the inactivity timer here when a firmware version has been
@@ -492,8 +531,6 @@ bool CModem::open()
 	ret = setFrequency();
 	if (!ret) {
 		m_port->close();
-		delete m_port;
-		m_port = nullptr;
 		return false;
 	}
 
@@ -505,8 +542,6 @@ bool CModem::open()
 	ret = writeConfig();
 	if (!ret) {
 		m_port->close();
-		delete m_port;
-		m_port = nullptr;
 		return false;
 	}
 
@@ -515,24 +550,18 @@ bool CModem::open()
 		ret = setFMCallsignParams();
 		if (!ret) {
 			m_port->close();
-			delete m_port;
-			m_port = nullptr;
 			return false;
 		}
 
 		ret = setFMAckParams();
 		if (!ret) {
 			m_port->close();
-			delete m_port;
-			m_port = nullptr;
 			return false;
 		}
 
 		ret = setFMMiscParams();
 		if (!ret) {
 			m_port->close();
-			delete m_port;
-			m_port = nullptr;
 			return false;
 		}
 
@@ -540,8 +569,6 @@ bool CModem::open()
 			ret = setFMExtParams();
 			if (!ret) {
 				m_port->close();
-				delete m_port;
-				m_port = nullptr;
 				return false;
 			}
 		}
@@ -875,6 +902,36 @@ void CModem::clock(unsigned int ms)
 			break;
 #endif
 
+#if defined(USE_DPMR)
+			case MMDVM_DPMR_HEADER:
+			case MMDVM_DPMR_DATA:
+			case MMDVM_DPMR_EOT: {
+				if (m_trace)
+					CUtils::dump(1U, "RX dPMR Data", m_buffer, m_length);
+
+				unsigned char data = m_length - m_offset + 1U;
+				m_rxDPMRData.addData(&data, 1U);
+
+				data = m_buffer[2U] - MMDVM_DPMR_HEADER;
+				m_rxDPMRData.addData(&data, 1U);
+
+				m_rxDPMRData.addData(m_buffer + m_offset, m_length - m_offset);
+			}
+			break;
+
+			case MMDVM_DPMR_LOST: {
+				if (m_trace)
+					CUtils::dump(1U, "RX dPMR Lost", m_buffer, m_length);
+
+				unsigned char data = 1U;
+				m_rxDPMRData.addData(&data, 1U);
+
+				data = TAG_LOST;
+				m_rxDPMRData.addData(&data, 1U);
+			}
+			break;
+#endif
+
 #if defined(USE_FM)
 			case MMDVM_FM_DATA: {
 				if (m_trace)
@@ -964,6 +1021,9 @@ void CModem::clock(unsigned int ms)
 #if defined(USE_NXDN)
 						m_nxdnSpace   = 0U;
 #endif
+#if defined(USE_DPMR)
+						m_dpmrSpace   = 0U;
+#endif
 #if defined(USE_POCSAG)
 						m_pocsagSpace = 0U;
 #endif
@@ -992,6 +1052,10 @@ void CModem::clock(unsigned int ms)
 #if defined(USE_POCSAG)
 						if (m_length > (m_offset + 9U))
 							m_pocsagSpace = m_buffer[m_offset + 9U];
+#endif
+#if defined(USE_DPMR)
+						if (m_length > (m_offset + 11U))
+							m_dpmrSpace   = m_buffer[m_offset + 11U];
 #endif
 					}
 					break;
@@ -1038,6 +1102,12 @@ void CModem::clock(unsigned int ms)
 #if defined(USE_POCSAG)
 						m_pocsagSpace = m_buffer[m_offset + 11U];
 #endif
+#if defined(USE_DPMR)
+						if (m_length > (m_offset + 13U))
+							m_dpmrSpace   = m_buffer[m_offset + 13U];
+						else
+							m_dpmrSpace   = 0U;
+#endif
 					}
 					break;
 
@@ -1057,6 +1127,9 @@ void CModem::clock(unsigned int ms)
 #endif
 #if defined(USE_NXDN)
 					m_nxdnSpace   = 0U;
+#endif
+#if defined(USE_DPMR)
+					m_dpmrSpace   = 0U;
 #endif
 #if defined(USE_POCSAG)
 					m_pocsagSpace = 0U;
@@ -1303,6 +1376,25 @@ void CModem::clock(unsigned int ms)
 	}
 #endif
 
+#if defined(USE_DPMR)
+	if (m_dpmrSpace > 1U && !m_txDPMRData.isEmpty()) {
+		unsigned char len = 0U;
+		m_txDPMRData.getData(&len, 1U);
+		m_txDPMRData.getData(m_buffer, len);
+
+		if (m_trace)
+			CUtils::dump(1U, "TX dPMR Data", m_buffer, len);
+
+		int ret = m_port->write(m_buffer, len);
+		if (ret != int(len))
+			LogWarning("Error when writing dPMR data to the MMDVM");
+
+		m_playoutTimer.start();
+
+		m_dpmrSpace--;
+	}
+#endif
+
 #if defined(USE_POCSAG)
 	if (m_pocsagSpace > 1U && !m_txPOCSAGData.isEmpty()) {
 		unsigned char len = 0U;
@@ -1470,6 +1562,22 @@ unsigned int CModem::readNXDNData(unsigned char* data)
 	unsigned char len = 0U;
 	m_rxNXDNData.getData(&len, 1U);
 	m_rxNXDNData.getData(data, len);
+
+	return len;
+}
+#endif
+
+#if defined(USE_DPMR)
+unsigned int CModem::readDPMRData(unsigned char* data)
+{
+	assert(data != nullptr);
+
+	if (m_rxDPMRData.isEmpty())
+		return 0U;
+
+	unsigned char len = 0U;
+	m_rxDPMRData.getData(&len, 1U);
+	m_rxDPMRData.getData(data, len);
 
 	return len;
 }
@@ -1733,6 +1841,41 @@ bool CModem::writeNXDNData(const unsigned char* data, unsigned int length)
 	unsigned char len = length + 2U;
 	m_txNXDNData.addData(&len, 1U);
 	m_txNXDNData.addData(buffer, len);
+
+	return true;
+}
+#endif
+
+#if defined(USE_DPMR)
+bool CModem::hasDPMRSpace() const
+{
+	unsigned int space = m_txDPMRData.freeSpace() / (DPMR_DATA_FRAME_LENGTH_BYTES + 4U);
+
+	return space > 1U;
+}
+
+bool CModem::writeDPMRData(const unsigned char* data, unsigned int length)
+{
+	if (m_txInhibit)
+		return true;
+
+	assert(data != nullptr);
+	assert(length > 0U);
+
+	if (data[0U] != TAG_HEADER && data[0U] != TAG_DATA && data[0U] != TAG_EOT)
+		return false;
+
+	unsigned char buffer[130U];
+
+	buffer[0U] = MMDVM_FRAME_START;
+	buffer[1U] = length + 2U;
+	buffer[2U] = MMDVM_DPMR_HEADER + data[0U];
+
+	::memcpy(buffer + 3U, data + 1U, length - 1U);
+
+	unsigned char len = length + 2U;
+	m_txDPMRData.addData(&len, 1U);
+	m_txDPMRData.addData(buffer, len);
 
 	return true;
 }
@@ -2123,6 +2266,11 @@ bool CModem::hasNXDN() const
 	return (m_capabilities1 & CAP1_NXDN) == CAP1_NXDN;
 }
 
+bool CModem::hasDPMR() const
+{
+	return (m_capabilities1 & CAP1_DPMR) == CAP1_DPMR;
+}
+
 bool CModem::hasFM() const
 {
 	return (m_capabilities1 & CAP1_FM) == CAP1_FM;
@@ -2185,6 +2333,8 @@ bool CModem::readVersion()
 						LogInfo("UDID: %s", m_udid.c_str());
 					m_capabilities1 = CAP1_DSTAR | CAP1_DMR | CAP1_YSF | CAP1_P25 | CAP1_NXDN;
 					m_capabilities2 = CAP2_POCSAG;
+					if (m_description.find(" dPMR") != std::string::npos)
+						m_capabilities1 |= CAP1_DPMR;
 					}
 					break;
 
@@ -2242,6 +2392,8 @@ bool CModem::readVersion()
 					::strcat(modeText, " P25");
 				if (hasNXDN())
 					::strcat(modeText, " NXDN");
+				if (hasDPMR())
+					::strcat(modeText, " dPMR");
 				if (hasFM())
 					::strcat(modeText, " FM");
 				if (hasPOCSAG())
@@ -2435,10 +2587,22 @@ bool CModem::setConfig1()
 	buffer[24U] = 0U;
 	buffer[25U] = 0U;
 
-	// CUtils::dump(1U, "Written", buffer, 26U);
+	unsigned char length = 26U;
 
-	int ret = m_port->write(buffer, 26U);
-	if (ret != 26)
+#if defined(USE_DPMR)
+	if (hasDPMR()) {
+		buffer[26U] = m_dpmrEnabled ? 0x01U : 0x00U;
+		buffer[27U] = (unsigned char)(m_dpmrTXLevel * 2.55F + 0.5F);
+		length = 28U;
+	}
+#endif
+
+	buffer[1U] = length;
+
+	// CUtils::dump(1U, "Written", buffer, length);
+
+	int ret = m_port->write(buffer, length);
+	if (ret != int(length))
 		return false;
 
 	unsigned int count = 0U;
@@ -2525,6 +2689,10 @@ bool CModem::setConfig2()
 	if (m_fmEnabled)
 		buffer[4U] |= 0x20U;
 #endif
+#if defined(USE_DPMR)
+	if (m_dpmrEnabled && hasDPMR())
+		buffer[4U] |= 0x80U;
+#endif
 
 	buffer[5U] = 0x00U;
 #if defined(USE_POCSAG)
@@ -2582,7 +2750,11 @@ bool CModem::setConfig2()
 #endif
 
 	buffer[20U] = 0U;
+#if defined(USE_DPMR)
+	buffer[21U] = hasDPMR() ? (unsigned char)(m_dpmrTXLevel * 2.55F + 0.5F) : 0x00U;
+#else
 	buffer[21U] = 0x00U;
+#endif
 	buffer[22U] = 0x00U;
 
 #if defined(USE_YSF)
@@ -2602,7 +2774,11 @@ bool CModem::setConfig2()
 #endif
 
 	buffer[26U] = 0U;
+#if defined(USE_DPMR)
+	buffer[27U] = hasDPMR() ? (unsigned char)m_dpmrTXHang : 0x00U;
+#else
 	buffer[27U] = 0x00U;
+#endif
 
 #if defined(USE_DMR)
 	buffer[28U] = m_dmrTrunkingEnabled ? 0x80U : 0x00U;
@@ -3503,5 +3679,8 @@ void CModem::setTXInhibit(bool inhibit)
 		m_txNXDNData.clear();
 		m_txPOCSAGData.clear();
 		m_txFMData.clear();
+#if defined(USE_DPMR)
+		m_txDPMRData.clear();
+#endif
 	}
 }

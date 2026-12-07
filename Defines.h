@@ -25,6 +25,7 @@
 #define	USE_YSF
 #define	USE_P25
 #define	USE_NXDN
+#define	USE_DPMR
 #define	USE_POCSAG
 #define	USE_FM
 
@@ -39,6 +40,7 @@ const unsigned char MODE_YSF     = 3U;
 const unsigned char MODE_P25     = 4U;
 const unsigned char MODE_NXDN    = 5U;
 const unsigned char MODE_POCSAG  = 6U;
+const unsigned char MODE_DPMR    = 8U;
 
 const unsigned char MODE_FM      = 10U;
 
