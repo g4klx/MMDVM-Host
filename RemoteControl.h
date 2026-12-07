@@ -47,6 +47,9 @@ enum class REMOTE_COMMAND {
 #if defined(USE_NXDN)
 	MODE_NXDN,
 #endif
+#if defined(USE_DPMR)
+	MODE_DPMR,
+#endif
 #if defined(USE_FM)
 	MODE_FM,
 #endif
@@ -65,6 +68,9 @@ enum class REMOTE_COMMAND {
 #if defined(USE_NXDN)
 	ENABLE_NXDN,
 #endif
+#if defined(USE_DPMR)
+	ENABLE_DPMR,
+#endif
 #if defined(USE_FM)
 	ENABLE_FM,
 #endif
@@ -82,6 +88,9 @@ enum class REMOTE_COMMAND {
 #endif
 #if defined(USE_NXDN)
 	DISABLE_NXDN,
+#endif
+#if defined(USE_DPMR)
+	DISABLE_DPMR,
 #endif
 #if defined(USE_FM)
 	DISABLE_FM,

@@ -30,6 +30,10 @@ public:
 	unsigned int regenerateDMR(unsigned char* bytes) const;
 #endif
 
+#if defined(USE_DPMR)
+	unsigned int regenerateDPMR(unsigned char* bytes) const;
+#endif
+
 #if defined(USE_DSTAR)
 	unsigned int regenerateDStar(unsigned char* bytes) const;
 #endif
@@ -46,7 +50,7 @@ private:
 #if defined(USE_DSTAR)
 	unsigned int regenerateDStar(unsigned int& a, unsigned int& b) const;
 #endif
-#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN)
+#if defined(USE_DMR) || defined(USE_YSF) || defined(USE_NXDN) || defined(USE_DPMR)
 	unsigned int regenerateDMR(unsigned int& a, unsigned int& b,unsigned int& c) const;
 #endif
 };

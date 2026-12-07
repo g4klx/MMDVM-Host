@@ -182,6 +182,11 @@
     <ClInclude Include="DMRSlotType.h" />
     <ClInclude Include="DMRTA.h" />
     <ClInclude Include="DMRTrellis.h" />
+    <ClInclude Include="DPMRCoding.h" />
+    <ClInclude Include="DPMRControl.h" />
+    <ClInclude Include="DPMRDefines.h" />
+    <ClInclude Include="DPMRMessages.h" />
+    <ClInclude Include="DPMRNetwork.h" />
     <ClInclude Include="DStarControl.h" />
     <ClInclude Include="DStarDefines.h" />
     <ClInclude Include="DStarHeader.h" />
@@ -277,6 +282,10 @@
     <ClCompile Include="DMRSlotType.cpp" />
     <ClCompile Include="DMRTA.cpp" />
     <ClCompile Include="DMRTrellis.cpp" />
+    <ClCompile Include="DPMRCoding.cpp" />
+    <ClCompile Include="DPMRControl.cpp" />
+    <ClCompile Include="DPMRMessages.cpp" />
+    <ClCompile Include="DPMRNetwork.cpp" />
     <ClCompile Include="DStarControl.cpp" />
     <ClCompile Include="DStarHeader.cpp" />
     <ClCompile Include="DStarNetwork.cpp" />

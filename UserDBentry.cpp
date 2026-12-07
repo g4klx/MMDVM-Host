@@ -18,7 +18,7 @@
  */
 #include "UserDBentry.h"
 
-#if defined(USE_DMR) || defined(USE_P25) || defined(USE_NXDN)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_NXDN) || defined(USE_DPMR)
 
 #include <algorithm>
 

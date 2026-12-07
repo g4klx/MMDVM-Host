@@ -19,6 +19,7 @@
 #include "MMDVM-Host.h"
 #include "NXDNKenwoodNetwork.h"
 #include "NXDNIcomNetwork.h"
+#include "DPMRCoding.h"
 #include "RSSIInterpolator.h"
 #include "NullController.h"
 #include "UARTController.h"
@@ -159,6 +160,9 @@ m_p25(nullptr),
 #if defined(USE_NXDN)
 m_nxdn(nullptr),
 #endif
+#if defined(USE_DPMR)
+m_dpmr(nullptr),
+#endif
 #if defined(USE_POCSAG)
 m_pocsag(nullptr),
 #endif
@@ -179,6 +183,9 @@ m_p25Network(nullptr),
 #endif
 #if defined(USE_NXDN)
 m_nxdnNetwork(nullptr),
+#endif
+#if defined(USE_DPMR)
+m_dpmrNetwork(nullptr),
 #endif
 #if defined(USE_POCSAG)
 m_pocsagNetwork(nullptr),
@@ -202,6 +209,9 @@ m_p25RFModeHang(10U),
 #if defined(USE_NXDN)
 m_nxdnRFModeHang(10U),
 #endif
+#if defined(USE_DPMR)
+m_dpmrRFModeHang(10U),
+#endif
 #if defined(USE_FM)
 m_fmRFModeHang(10U),
 #endif
@@ -219,6 +229,9 @@ m_p25NetModeHang(3U),
 #endif
 #if defined(USE_NXDN)
 m_nxdnNetModeHang(3U),
+#endif
+#if defined(USE_DPMR)
+m_dpmrNetModeHang(3U),
 #endif
 #if defined(USE_POCSAG)
 m_pocsagNetModeHang(3U),
@@ -238,12 +251,13 @@ m_dmrEnabled(false),
 m_ysfEnabled(false),
 m_p25Enabled(false),
 m_nxdnEnabled(false),
+m_dpmrEnabled(false),
 m_pocsagEnabled(false),
 m_fmEnabled(false),
 m_listenOnly(false),
 m_transmitOff(false),
 m_cwIdTime(0U),
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 m_dmrLookup(nullptr),
 #endif
 #if defined(USE_NXDN)
@@ -415,6 +429,13 @@ int CMMDVMHost::run()
 	}
 #endif
 
+#if defined(USE_DPMR)
+	if (m_dpmrEnabled && !m_modem->hasDPMR()) {
+		LogWarning("dPMR enabled in the host but not in the modem firmware, disabling");
+		m_dpmrEnabled = false;
+	}
+#endif
+
 #if defined(USE_FM)
 	if (m_fmEnabled && !m_modem->hasFM()) {
 		LogWarning("FM enabled in the host but not in the modem firmware, disabling");
@@ -467,6 +488,14 @@ int CMMDVMHost::run()
 #if defined(USE_NXDN)
 	if (m_nxdnEnabled && m_conf.getNXDNNetworkEnabled()) {
 		ret = createNXDNNetwork();
+		if (!ret)
+			return 1;
+	}
+#endif
+
+#if defined(USE_DPMR)
+	if (m_dpmrEnabled && m_conf.getDPMRNetworkEnabled()) {
+		ret = createDPMRNetwork();
 		if (!ret)
 			return 1;
 	}
@@ -555,9 +584,9 @@ int CMMDVMHost::run()
 		rssi->load(rssiMappingFile);
 	}
 
-#if defined(USE_DMR) || defined(USE_P25)
-	// For DMR and P25 we try to map IDs to callsigns
-	if (m_dmrEnabled || m_p25Enabled) {
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
+	// For DMR, P25 and dPMR we try to map IDs to callsigns
+	if (m_dmrEnabled || m_p25Enabled || m_dpmrEnabled) {
 		std::string lookupFile  = m_conf.getDMRIdLookupFile();
 		unsigned int reloadTime = m_conf.getDMRIdLookupTime();
 
@@ -819,6 +848,53 @@ int CMMDVMHost::run()
 	}
 #endif
 
+#if defined(USE_DPMR)
+	if (m_dpmrEnabled) {
+		std::string dialled = m_conf.getDPMRId();
+		if (dialled.empty()) {
+			unsigned int dmrId = m_id;
+			while (dmrId > 9999999U)
+				dmrId /= 10U;
+
+			char text[20U];
+			::snprintf(text, sizeof(text), "%07u", dmrId);
+			dialled = text;
+		}
+
+		unsigned int id = 0U;
+		if (!CDPMRCoding::stringToId(dialled, id))
+			LogWarning("dPMR, the Id \"%s\" is not seven digits or *", dialled.c_str());
+
+		int channelCode = m_conf.getDPMRChannelCode();
+		unsigned int rxCC, txCC;
+		if (channelCode < 0) {
+			rxCC = CDPMRCoding::getChannelCodeNumber(m_conf.getModemRXFrequency());
+			txCC = CDPMRCoding::getChannelCodeNumber(m_conf.getModemTXFrequency());
+		} else {
+			rxCC = txCC = (unsigned int)channelCode % DPMR_CC_COUNT;
+		}
+
+		bool selfOnly       = m_conf.getDPMRSelfOnly();
+		unsigned int txHang = m_conf.getDPMRTXHang();
+		m_dpmrRFModeHang    = m_conf.getDPMRModeHang();
+
+		LogInfo("dPMR RF Parameters");
+		LogInfo("    Id: %s (%06X)", dialled.c_str(), id);
+		LogInfo("    Mode: %u", m_duplex ? 2U : 1U);
+		if (channelCode < 0)
+			LogInfo("    Channel Code: auto");
+		LogInfo("    RX Channel Code: %u", rxCC);
+		LogInfo("    TX Channel Code: %u", txCC);
+		LogInfo("    Self Only: %s", selfOnly ? "yes" : "no");
+		LogInfo("    TX Hang: %us", txHang);
+		LogInfo("    Mode Hang: %us", m_dpmrRFModeHang);
+
+		unsigned int jitter = m_conf.getDPMRNetworkJitter();
+
+		m_dpmr = new CDPMRControl(id, selfOnly, CDPMRCoding::getChannelCode(rxCC), CDPMRCoding::getChannelCode(txCC), m_dpmrNetwork, m_timeout, m_duplex, jitter, m_dmrLookup, rssi);
+	}
+#endif
+
 #if defined(USE_POCSAG)
 	CTimer pocsagTimer(1000U, 30U);
 
@@ -1024,6 +1100,25 @@ int CMMDVMHost::run()
 		}
 #endif
 
+#if defined(USE_DPMR)
+		len = m_modem->readDPMRData(data);
+		if (m_dpmr != nullptr && m_dpmrEnabled && len > 0U) {
+			if (m_mode == MODE_IDLE) {
+				bool ret = m_dpmr->writeModem(data, len);
+				if (ret) {
+					m_modeTimer.setTimeout(m_dpmrRFModeHang);
+					setMode(MODE_DPMR);
+				}
+			} else if (m_mode == MODE_DPMR) {
+				bool ret = m_dpmr->writeModem(data, len);
+				if (ret)
+					m_modeTimer.start();
+			} else if (m_mode != MODE_LOCKOUT) {
+				LogWarning("dPMR modem data received when in mode %u", m_mode);
+			}
+		}
+#endif
+
 #if defined(USE_FM)
 		len = m_modem->readFMData(data);
 		if (m_fm != nullptr && m_fmEnabled && len > 0U) {
@@ -1196,6 +1291,27 @@ int CMMDVMHost::run()
 		}
 #endif
 
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr) {
+			ret = m_modem->hasDPMRSpace();
+			if (ret) {
+				len = m_dpmr->readModem(data);
+				if (len > 0U) {
+					if (m_mode == MODE_IDLE) {
+						m_modeTimer.setTimeout(m_dpmrNetModeHang);
+						setMode(MODE_DPMR);
+					}
+					if (m_mode == MODE_DPMR) {
+						m_modem->writeDPMRData(data, len);
+						m_modeTimer.start();
+					} else if (m_mode != MODE_LOCKOUT) {
+						LogWarning("dPMR data received when in mode %u", m_mode);
+					}
+				}
+			}
+		}
+#endif
+
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr) {
 			ret = m_modem->hasPOCSAGSpace();
@@ -1290,7 +1406,7 @@ int CMMDVMHost::run()
 			m_modeTimer.clock(ms);
 
 		if (m_reload) {
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 			if (m_dmrLookup != nullptr)
 				m_dmrLookup->reload();
 #endif
@@ -1321,6 +1437,10 @@ int CMMDVMHost::run()
 		if (m_nxdn != nullptr)
 			m_nxdn->clock(ms);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->clock(ms);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
 			m_pocsag->clock(ms);
@@ -1349,6 +1469,10 @@ int CMMDVMHost::run()
 #if defined(USE_NXDN)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->clock(ms);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->clock(ms);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
@@ -1440,7 +1564,7 @@ int CMMDVMHost::run()
 
 	setMode(MODE_QUIT);
 
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 	if (m_dmrLookup != nullptr)
 		m_dmrLookup->stop();
 #endif
@@ -1487,6 +1611,13 @@ int CMMDVMHost::run()
 	}
 #endif
 
+#if defined(USE_DPMR)
+	if (m_dpmrNetwork != nullptr) {
+		m_dpmrNetwork->close();
+		delete m_dpmrNetwork;
+	}
+#endif
+
 #if defined(USE_POCSAG)
 	if (m_pocsagNetwork != nullptr) {
 		m_pocsagNetwork->close();
@@ -1525,6 +1656,9 @@ int CMMDVMHost::run()
 #endif
 #if defined(USE_NXDN)
 	delete m_nxdn;
+#endif
+#if defined(USE_DPMR)
+	delete m_dpmr;
 #endif
 #if defined(USE_POCSAG)
 	delete m_pocsag;
@@ -1597,6 +1731,11 @@ bool CMMDVMHost::createModem()
 #else
 	float nxdnTXLevel            = 0.0F;
 #endif
+#if defined(USE_DPMR)
+	float dpmrTXLevel            = m_conf.getModemDPMRTXLevel();
+#else
+	float dpmrTXLevel            = 0.0F;
+#endif
 #if defined(USE_POCSAG)
 	float pocsagTXLevel          = m_conf.getModemPOCSAGTXLevel();
 #else
@@ -1623,6 +1762,9 @@ bool CMMDVMHost::createModem()
 #endif
 #if defined(USE_NXDN)
 	unsigned int nxdnTXHang      = m_conf.getNXDNTXHang();
+#endif
+#if defined(USE_DPMR)
+	unsigned int dpmrTXHang      = m_conf.getDPMRTXHang();
 #endif
 	unsigned int rxFrequency     = m_conf.getModemRXFrequency();
 	unsigned int txFrequency     = m_conf.getModemTXFrequency();
@@ -1686,6 +1828,9 @@ bool CMMDVMHost::createModem()
 #if defined(USE_NXDN)
 	LogInfo("    NXDN TX Level: %.1f%%", nxdnTXLevel);
 #endif
+#if defined(USE_DPMR)
+	LogInfo("    dPMR TX Level: %.1f%%", dpmrTXLevel);
+#endif
 #if defined(USE_POCSAG)
 	LogInfo("    POCSAG TX Level: %.1f%%", pocsagTXLevel);
 #endif
@@ -1713,8 +1858,8 @@ bool CMMDVMHost::createModem()
 		return false;
 
 	m_modem->setPort(port);
-	m_modem->setModeParams(m_dstarEnabled, m_dmrEnabled, m_ysfEnabled, m_p25Enabled, m_nxdnEnabled, m_pocsagEnabled, m_fmEnabled);
-	m_modem->setLevels(rxLevel, cwIdTXLevel, dstarTXLevel, dmrTXLevel, ysfTXLevel, p25TXLevel, nxdnTXLevel, pocsagTXLevel, fmTXLevel);
+	m_modem->setModeParams(m_dstarEnabled, m_dmrEnabled, m_ysfEnabled, m_p25Enabled, m_nxdnEnabled, m_dpmrEnabled, m_pocsagEnabled, m_fmEnabled);
+	m_modem->setLevels(rxLevel, cwIdTXLevel, dstarTXLevel, dmrTXLevel, ysfTXLevel, p25TXLevel, nxdnTXLevel, dpmrTXLevel, pocsagTXLevel, fmTXLevel);
 	m_modem->setRFParams(rxFrequency, rxOffset, txFrequency, txOffset, txDCOffset, rxDCOffset, rfLevel, pocsagFrequency);
 	{
 		// WPSD: the lights, the schedule's as of now (run() keeps it).
@@ -1743,6 +1888,9 @@ bool CMMDVMHost::createModem()
 #endif
 #if defined(USE_NXDN)
 	m_modem->setNXDNParams(nxdnTXHang);
+#endif
+#if defined(USE_DPMR)
+	m_modem->setDPMRParams(dpmrTXHang);
 #endif
 
 #if defined(USE_FM)
@@ -2021,6 +2169,40 @@ bool CMMDVMHost::createNXDNNetwork()
 }
 #endif
 
+#if defined(USE_DPMR)
+bool CMMDVMHost::createDPMRNetwork()
+{
+	std::string gatewayAddress = m_conf.getDPMRGatewayAddress();
+	unsigned short gatewayPort = m_conf.getDPMRGatewayPort();
+	std::string localAddress   = m_conf.getDPMRLocalAddress();
+	unsigned short localPort   = m_conf.getDPMRLocalPort();
+	unsigned int jitter        = m_conf.getDPMRNetworkJitter();
+	m_dpmrNetModeHang          = m_conf.getDPMRNetworkModeHang();
+	bool debug                 = m_conf.getDPMRNetworkDebug();
+
+	LogInfo("dPMR Network Parameters");
+	LogInfo("    Gateway Address: %s", gatewayAddress.c_str());
+	LogInfo("    Gateway Port: %hu", gatewayPort);
+	LogInfo("    Local Address: %s", localAddress.c_str());
+	LogInfo("    Local Port: %hu", localPort);
+	LogInfo("    Jitter: %ums", jitter);
+	LogInfo("    Mode Hang: %us", m_dpmrNetModeHang);
+
+	m_dpmrNetwork = new CDPMRNetwork(localAddress, localPort, gatewayAddress, gatewayPort, debug);
+
+	bool ret = m_dpmrNetwork->open();
+	if (!ret) {
+		delete m_dpmrNetwork;
+		m_dpmrNetwork = nullptr;
+		return false;
+	}
+
+	m_dpmrNetwork->enable(!m_listenOnly);
+
+	return true;
+}
+#endif
+
 #if defined(USE_POCSAG)
 bool CMMDVMHost::createPOCSAGNetwork()
 {
@@ -2111,6 +2293,9 @@ void CMMDVMHost::readParams()
 #if defined(USE_NXDN)
 	m_nxdnEnabled   = m_conf.getNXDNEnabled();
 #endif
+#if defined(USE_DPMR)
+	m_dpmrEnabled   = m_conf.getDPMREnabled();
+#endif
 #if defined(USE_POCSAG)
 	m_pocsagEnabled = m_conf.getPOCSAGEnabled();
 #endif
@@ -2124,7 +2309,7 @@ void CMMDVMHost::readParams()
 
 	LogInfo("General Parameters");
 	LogInfo("    Callsign: %s", m_callsign.c_str());
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 	LogInfo("    Id: %u", m_id);
 #endif
 	LogInfo("    Duplex: %s", m_duplex ? "yes" : "no");
@@ -2143,6 +2328,9 @@ void CMMDVMHost::readParams()
 #endif
 #if defined(USE_NXDN)
 	LogInfo("    NXDN: %s", m_nxdnEnabled ? "enabled" : "disabled");
+#endif
+#if defined(USE_DPMR)
+	LogInfo("    dPMR: %s", m_dpmrEnabled ? "enabled" : "disabled");
 #endif
 #if defined(USE_POCSAG)
 	LogInfo("    POCSAG: %s", m_pocsagEnabled ? "enabled" : "disabled");
@@ -2177,6 +2365,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2202,6 +2394,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2241,6 +2437,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2266,6 +2466,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2309,6 +2513,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2334,6 +2542,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2373,6 +2585,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2398,6 +2614,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2437,6 +2657,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #endif
 		if (m_nxdnNetwork != nullptr && m_nxdnEnabled)
 			m_nxdnNetwork->enable(!m_listenOnly);
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2463,6 +2687,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #endif
 		if (m_nxdn != nullptr && m_nxdnEnabled)
 			m_nxdn->enable(true);
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
 			m_pocsag->enable(false);
@@ -2478,6 +2706,78 @@ void CMMDVMHost::setMode(unsigned char mode)
 			m_cwIdTimer.stop();
 			createLockFile("NXDN");
 			writeJSONMode("NXDN");
+		}
+		break;
+#endif
+#if defined(USE_DPMR)
+	case MODE_DPMR:
+#if defined(USE_DSTAR)
+		if (m_dstarNetwork != nullptr)
+			m_dstarNetwork->enable(false);
+#endif
+#if defined(USE_DMR)
+		if (m_dmrNetwork != nullptr)
+			m_dmrNetwork->enable(false);
+#endif
+#if defined(USE_YSF)
+		if (m_ysfNetwork != nullptr)
+			m_ysfNetwork->enable(false);
+#endif
+#if defined(USE_P25)
+		if (m_p25Network != nullptr)
+			m_p25Network->enable(false);
+#endif
+#if defined(USE_NXDN)
+		if (m_nxdnNetwork != nullptr)
+			m_nxdnNetwork->enable(false);
+#endif
+		if (m_dpmrNetwork != nullptr && m_dpmrEnabled)
+			m_dpmrNetwork->enable(!m_listenOnly);
+#if defined(USE_POCSAG)
+		if (m_pocsagNetwork != nullptr)
+			m_pocsagNetwork->enable(false);
+#endif
+#if defined(USE_FM)
+		if (m_fmNetwork != nullptr)
+			m_fmNetwork->enable(false);
+#endif
+#if defined(USE_DSTAR)
+		if (m_dstar != nullptr)
+			m_dstar->enable(false);
+#endif
+#if defined(USE_DMR)
+		if (m_dmr != nullptr)
+			m_dmr->enable(false);
+#endif
+#if defined(USE_YSF)
+		if (m_ysf != nullptr)
+			m_ysf->enable(false);
+#endif
+#if defined(USE_P25)
+		if (m_p25 != nullptr)
+			m_p25->enable(false);
+#endif
+#if defined(USE_NXDN)
+		if (m_nxdn != nullptr)
+			m_nxdn->enable(false);
+#endif
+		if (m_dpmr != nullptr && m_dpmrEnabled)
+			m_dpmr->enable(true);
+#if defined(USE_POCSAG)
+		if (m_pocsag != nullptr)
+			m_pocsag->enable(false);
+#endif
+#if defined(USE_FM)
+		if (m_fm != nullptr)
+			m_fm->enable(false);
+#endif
+		if (m_dpmrEnabled) {
+			m_modem->setMode(MODE_DPMR);
+			m_mode = MODE_DPMR;
+			m_modeTimer.start();
+			m_cwIdTimer.stop();
+			createLockFile("dPMR");
+			writeJSONMode("dPMR");
 		}
 		break;
 #endif
@@ -2502,6 +2802,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
 #endif
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(!m_listenOnly);
@@ -2528,6 +2832,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 		if (m_pocsag != nullptr)
 			m_pocsag->enable(true);
@@ -2565,6 +2873,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2590,6 +2902,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2635,6 +2951,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2662,6 +2982,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2707,6 +3031,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr)
 			m_nxdnNetwork->enable(false);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr)
+			m_dpmrNetwork->enable(false);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(false);
@@ -2734,6 +3062,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr)
 			m_nxdn->enable(false);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr)
+			m_dpmr->enable(false);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2777,6 +3109,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 		if (m_nxdnNetwork != nullptr && m_nxdnEnabled)
 			m_nxdnNetwork->enable(!m_listenOnly);
 #endif
+#if defined(USE_DPMR)
+		if (m_dpmrNetwork != nullptr && m_dpmrEnabled)
+			m_dpmrNetwork->enable(!m_listenOnly);
+#endif
 #if defined(USE_POCSAG)
 		if (m_pocsagNetwork != nullptr)
 			m_pocsagNetwork->enable(!m_listenOnly);
@@ -2804,6 +3140,10 @@ void CMMDVMHost::setMode(unsigned char mode)
 #if defined(USE_NXDN)
 		if (m_nxdn != nullptr && m_nxdnEnabled)
 			m_nxdn->enable(true);
+#endif
+#if defined(USE_DPMR)
+		if (m_dpmr != nullptr && m_dpmrEnabled)
+			m_dpmr->enable(true);
 #endif
 #if defined(USE_POCSAG)
 		if (m_pocsag != nullptr)
@@ -2900,6 +3240,10 @@ void CMMDVMHost::setListenOnly(bool on)
 	if (m_nxdnNetwork != nullptr)
 		m_nxdnNetwork->enable(!on && m_nxdnEnabled);
 #endif
+#if defined(USE_DPMR)
+	if (m_dpmrNetwork != nullptr)
+		m_dpmrNetwork->enable(!on && m_dpmrEnabled);
+#endif
 #if defined(USE_POCSAG)
 	if (m_pocsagNetwork != nullptr)
 		m_pocsagNetwork->enable(!on && m_pocsagEnabled);
@@ -2962,6 +3306,12 @@ void CMMDVMHost::remoteControl(const std::string& commandString)
 				processModeCommand(MODE_NXDN, m_nxdnRFModeHang);
 			break;
 #endif
+#if defined(USE_DPMR)
+		case REMOTE_COMMAND::MODE_DPMR:
+			if (m_dpmr != nullptr)
+				processModeCommand(MODE_DPMR, m_dpmrRFModeHang);
+			break;
+#endif
 #if defined(USE_FM)
 		case REMOTE_COMMAND::MODE_FM:
 			if (m_fmEnabled)
@@ -3008,6 +3358,14 @@ void CMMDVMHost::remoteControl(const std::string& commandString)
 				m_nxdnNetwork->enable(!m_listenOnly);
 			break;
 #endif
+#if defined(USE_DPMR)
+		case REMOTE_COMMAND::ENABLE_DPMR:
+			if (m_dpmr != nullptr && !m_dpmrEnabled)
+				processEnableCommand(m_dpmrEnabled, true);
+			if (m_dpmrNetwork != nullptr)
+				m_dpmrNetwork->enable(!m_listenOnly);
+			break;
+#endif
 #if defined(USE_FM)
 		case REMOTE_COMMAND::ENABLE_FM:
 			if (!m_fmEnabled)
@@ -3052,6 +3410,14 @@ void CMMDVMHost::remoteControl(const std::string& commandString)
 				processEnableCommand(m_nxdnEnabled, false);
 			if (m_nxdnNetwork != nullptr)
 				m_nxdnNetwork->enable(false);
+			break;
+#endif
+#if defined(USE_DPMR)
+		case REMOTE_COMMAND::DISABLE_DPMR:
+			if (m_dpmr != nullptr && m_dpmrEnabled)
+				processEnableCommand(m_dpmrEnabled, false);
+			if (m_dpmrNetwork != nullptr)
+				m_dpmrNetwork->enable(false);
 			break;
 #endif
 #if defined(USE_FM)
@@ -3174,7 +3540,7 @@ void CMMDVMHost::processEnableCommand(bool& mode, bool enabled)
 
 	mode = enabled;
 
-	m_modem->setModeParams(m_dstarEnabled, m_dmrEnabled, m_ysfEnabled, m_p25Enabled, m_nxdnEnabled, m_pocsagEnabled, m_fmEnabled);
+	m_modem->setModeParams(m_dstarEnabled, m_dmrEnabled, m_ysfEnabled, m_p25Enabled, m_nxdnEnabled, m_dpmrEnabled, m_pocsagEnabled, m_fmEnabled);
 	if (!m_modem->writeConfig())
 		LogError("Cannot write Config to MMDVM");
 }
@@ -3197,6 +3563,9 @@ void CMMDVMHost::buildNetworkStatusString(std::string &str)
 #endif
 #if defined(USE_NXDN)
 	str += std::string(" nxdn:") + (((m_nxdnNetwork == nullptr) || !m_nxdnEnabled) ? "n/a" : (m_nxdnNetwork->isConnected() ? "conn" : "disc"));
+#endif
+#if defined(USE_DPMR)
+	str += std::string(" dpmr:") + (((m_dpmrNetwork == nullptr) || !m_dpmrEnabled) ? "n/a" : (m_dpmrNetwork->isConnected() ? "conn" : "disc"));
 #endif
 #if defined(USE_FM)
 	str += std::string(" fm:") + (m_fmEnabled ? "conn" : "n/a");
@@ -3244,6 +3613,9 @@ void CMMDVMHost::buildNetworkHostsString(std::string &str)
 #if defined(USE_NXDN)
 	str += std::string(" nxdn:\"") + ((m_nxdnEnabled && (m_nxdnNetwork != nullptr)) ? m_conf.getNXDNGatewayAddress() : "NONE") + "\"";
 #endif
+#if defined(USE_DPMR)
+	str += std::string(" dpmr:\"") + ((m_dpmrEnabled && (m_dpmrNetwork != nullptr)) ? m_conf.getDPMRGatewayAddress() : "NONE") + "\"";
+#endif
 #if defined(USE_FM)
 	str += std::string(" fm:\"") + ((m_fmEnabled && (m_fmNetwork != nullptr)) ? m_conf.getFMGatewayAddress() : "NONE") + "\"";
 #endif
@@ -3287,6 +3659,8 @@ void CMMDVMHost::buildModemInfo(nlohmann::json& json)
 		modes.push_back("P25");
 	if (m_modem->hasNXDN())
 		modes.push_back("NXDN");
+	if (m_modem->hasDPMR())
+		modes.push_back("dPMR");
 	if (m_modem->hasFM())
 		modes.push_back("FM");
 	if (m_modem->hasPOCSAG())

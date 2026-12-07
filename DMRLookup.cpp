@@ -20,7 +20,7 @@
 #include "Timer.h"
 #include "Log.h"
 
-#if defined(USE_DMR) || defined(USE_P25)
+#if defined(USE_DMR) || defined(USE_P25) || defined(USE_DPMR)
 
 #include <cstdio>
 #include <cstdlib>
