@@ -196,6 +196,7 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
 		m_rssiCountTotal++;
 
 		m_rssiAccum += m_rssi;
+		m_rssiCount++;
 	}
 
 	// Have we got RSSI bytes on the end of D-Star data?
@@ -218,6 +219,7 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
 		m_rssiCountTotal++;
 
 		m_rssiAccum += m_rssi;
+		m_rssiCount++;
 	}
 
 	if (type == TAG_HEADER) {
@@ -582,6 +584,9 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
 			m_maxRSSI = m_rssi;
 			m_aveRSSI = m_rssi;
 			m_rssiCountTotal = 1U;
+
+			m_rssiAccum = m_rssi;
+			m_rssiCount = 1U;
 
 			if (m_duplex) {
 				unsigned char start[DSTAR_HEADER_LENGTH_BYTES + 1U];
@@ -1431,18 +1436,18 @@ void CDStarControl::writeJSONRSSI()
 	if (m_rssi == 0)
 		return;
 
-	if (m_rssiCountTotal >= RSSI_COUNT) {
+	if (m_rssiCount >= RSSI_COUNT) {
 		nlohmann::json json;
 
 		json["timestamp"] = CUtils::createTimestamp();
 		json["mode"]      = "D-Star";
 
-		json["value"]     = m_rssiAccum / int(m_rssiCountTotal);
+		json["value"]     = m_rssiAccum / int(m_rssiCount);
 
 		WriteJSON("RSSI", json);
 
-		m_rssiAccum      = 0;
-		m_rssiCountTotal = 0U;
+		m_rssiAccum = 0;
+		m_rssiCount = 0U;
 	}
 }
 
