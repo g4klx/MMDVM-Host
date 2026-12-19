@@ -197,6 +197,12 @@ public:
 	bool         getP25OverrideUID() const;
 	bool         getP25RemoteGateway() const;
 	bool         getP25SoftId() const;
+	bool         getP25APRSEnabled() const;
+	unsigned int getP25APRSSuffix() const;
+	std::string  getP25APRSSymbol() const;
+	std::string  getP25APRSComment() const;
+	unsigned int getP25APRSInterval() const;
+	bool         getP25APRSExpired() const;
 	unsigned int getP25TXHang() const;
 	unsigned int getP25ModeHang() const;
 #endif
@@ -505,6 +511,12 @@ private:
 	bool         m_p25OverrideUID;
 	bool         m_p25RemoteGateway;
 	bool         m_p25SoftId;
+	bool         m_p25APRSEnabled;
+	unsigned int m_p25APRSSuffix;
+	std::string  m_p25APRSSymbol;
+	std::string  m_p25APRSComment;
+	unsigned int m_p25APRSInterval;
+	bool         m_p25APRSExpired;
 	unsigned int m_p25TXHang;
 #endif
 	unsigned int m_p25ModeHang;

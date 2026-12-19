@@ -167,6 +167,9 @@
     <ClInclude Include="P25NID.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="P25APRSWriter.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="P25Audio.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -425,6 +428,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="P25NID.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25APRSWriter.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="P25Audio.cpp">
