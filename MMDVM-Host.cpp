@@ -1361,9 +1361,9 @@ int CMMDVMHost::run()
 		if (transparentSocket != nullptr) {
 			sockaddr_storage address;
 			unsigned int addrlen;
-			len = transparentSocket->read(data, 200U, address, addrlen);
-			if (len > 0U)
-				m_modem->writeTransparentData(data, len);
+			int ret = transparentSocket->read(data, 200U, address, addrlen);
+			if (ret > 0)
+				m_modem->writeTransparentData(data, (unsigned int)ret);
 		}
 
 		processMQTT();
