@@ -336,8 +336,9 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 				m_rfLastLDU1 = m_rfData;
 			}
 */
-			// Must look at the link control before encodeLDU1 below rewrites it
-			if (!g_listenOnly && (m_aprs != nullptr || m_dataLink.connected()))
+			// Read the original link control before encodeLDU1 rewrites it.
+			// Listen-only still publishes voice positions to APRSGateway.
+			if (m_aprs != nullptr || (!g_listenOnly && m_dataLink.connected()))
 				checkEmbeddedGPS(data + 2U);
 
 			// Regenerate Sync
