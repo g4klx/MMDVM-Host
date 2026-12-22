@@ -43,6 +43,7 @@ static_assert(((112U + (MAX_TEXT_BLOCKS + 1U) * P25_PDU_FEC_LENGTH_BITS + 69U) /
 static_assert(MAX_TEXT_PACKET <= FRAGMENT * 8U, "FSN would wrap");
 constexpr uint16_t TMS_PORT = 4007U;
 constexpr uint16_t ARS_PORT = 4005U;
+constexpr uint16_t LRRP_PORT = 4001U;
 
 // Only device registration, never user login. Skip the two optional
 // length-prefixed fields without copying or exposing their contents.
@@ -144,23 +145,57 @@ void tick(unsigned int& remaining, unsigned int ms)
 {
 	remaining = remaining > ms ? remaining - ms : 0U;
 }
+
+bool privateAddress(const std::string& value, uint32_t& result)
+{
+	uint32_t ip = 0U;
+	unsigned int parts = 0U, digits = 0U, octet = 0U;
+	for (char ch : value + ".") {
+		if (ch == '.') {
+			if (!digits || ++parts > 4U) return false;
+			ip = (ip << 8) | octet;
+			digits = octet = 0U;
+		} else {
+			if (ch < '0' || ch > '9' || (digits && !octet) || ++digits > 3U) return false;
+			octet = octet * 10U + (ch - '0');
+			if (octet > 255U) return false;
+		}
+	}
+	if (parts != 4U || !(ip & 255U) || (ip & 255U) == 255U) return false;
+	result = ip;
+	return (ip >> 24) == 10U || (ip >> 20) == 0xAC1U || (ip >> 16) == 0xC0A8U;
+}
 }
 
-bool CP25FNE::configure(const std::string& ids, bool tmsProbe, bool ars, bool echo, bool route)
+bool CP25FNE::configure(const std::string& ids, bool tmsProbe, bool ars, bool echo, bool route,
+	const std::string& pool, bool motorola)
 {
 	m_peers.clear();
+	m_order.clear();
+	m_firstIP = m_lastIP = 0U;
+	m_motorola = false;
 	m_tmsProbe = tmsProbe;
 	m_ars = ars;
 	m_echo = echo && ars && tmsProbe;
 	m_route = route && ars && tmsProbe;
-	if (ids.empty())
-		return true;
+	uint32_t first = 0U, last = 0U;
+	if (!pool.empty()) {
+		const auto dash = pool.find('-');
+		if (dash == std::string::npos || !privateAddress(pool.substr(0,dash),first) ||
+			!privateAddress(pool.substr(dash+1U),last) || first > last || (first >> 8) != (last >> 8) ||
+			(first <= SERVER && SERVER <= last))
+			return false;
+	} else if (motorola) return false;
+	if (ids.empty()) return true;
 	std::map<unsigned int, Peer> peers;
+	std::vector<unsigned int> order;
 	unsigned int id = 0U;
 	for (char ch : ids + ",") {
 		if (ch == ',') {
 			if (id == 0U || id >= 0xFFFFFFU || peers.size() >= 32U || !peers.emplace(id, Peer{}).second)
 				return false;
+			if (first && (id == 2U || order.size() > last - first)) return false;
+			order.push_back(id);
 			id = 0U;
 		} else if (ch >= '0' && ch <= '9' && id <= 0xFFFFFFU / 10U) {
 			id = id * 10U + (ch - '0');
@@ -169,7 +204,24 @@ bool CP25FNE::configure(const std::string& ids, bool tmsProbe, bool ars, bool ec
 		}
 	}
 	m_peers.swap(peers);
+	if (first) {
+		m_order.swap(order);
+		m_firstIP = first;
+		m_lastIP = last;
+		m_motorola = motorola;
+	}
 	return true;
+}
+
+unsigned int CP25FNE::reservedIP(unsigned int id) const
+{
+	const auto it = std::find(m_order.begin(),m_order.end(),id);
+	return it == m_order.end() ? 0U : m_firstIP + static_cast<unsigned int>(it - m_order.begin());
+}
+
+uint32_t CP25FNE::logicalIP(unsigned int id, const Peer& peer) const
+{
+	return m_firstIP ? reservedIP(id) : peer.ip;
 }
 
 void CP25FNE::reset()
@@ -188,16 +240,32 @@ void CP25FNE::release(unsigned int id, Peer& p)
 	p.restoreBlocked = true;
 }
 
+bool CP25FNE::reportAddress(unsigned int id, const Peer& p, bool changed)
+{
+	const uint32_t ip = logicalIP(id,p);
+	unsigned int flags = changed ? 0U : (p.recovering ? 3U : unsigned(p.arsReady));
+	if (ip != p.ip) flags |= Link::RF_ALIAS;
+	return m_link->write(changed ? Link::IP : Link::UP,id,p.session,p.lease,ip,flags);
+}
+
 void CP25FNE::snapshot()
 {
 	m_restoreWindow = m_firstSnapshot ? 10000U : 0U;
+	if (m_firstIP) {
+		// Publish the full assignment before UP/RESTORE, including offline IDs.
+		unsigned char ids[32U * 4U] = {};
+		for (unsigned int i = 0U; i < m_order.size(); ++i)
+			put32(ids + 4U*i,m_order[i]);
+		if (!m_link->write(Link::IP_POOL,0U,0U,m_lastIP,m_firstIP,m_motorola,ids,4U*m_order.size()))
+			return;
+	}
 	for (auto& item : m_peers) {
 		Peer& p=item.second;
 		p.requestID=0U;
 		p.arq = RetryState{};
 		p.inbound = CP25PDU::Repair{};
 		if (p.lease)
-			m_link->write(Link::UP,item.first,p.session,p.lease,p.ip,p.recovering ? 3U : p.arsReady);
+			reportAddress(item.first,p,false);
 	}
 	m_link->write(Link::SNAPSHOT,0U,0U,0U,0U,m_firstSnapshot);
 	m_firstSnapshot = false;
@@ -209,24 +277,27 @@ bool CP25FNE::restore(const Link::Frame& f)
 {
 	auto it = m_peers.find(f.id);
 	if (!m_link || !m_restoreWindow || f.op != Link::RESTORE || it == m_peers.end() ||
-		f.id == 2U || f.session || f.flags || !f.data.empty() || !f.request || f.request > 3600000U ||
-		f.ip != (0xD0000001U | (f.id << 4)))
+		f.id == 2U || f.session || !f.data.empty() || !f.request || f.request > 3600000U ||
+		(f.flags && (!m_motorola || f.flags != Link::RF_ALIAS)))
 		return false;
+	const uint32_t automatic = 0xD0000001U | (f.id << 4);
+	if (f.ip != (m_firstIP ? reservedIP(f.id) : automatic)) return false;
+	const uint32_t rfIP = f.flags ? automatic : f.ip;
 	Peer& p = it->second;
 	if (p.lease || p.pending || p.cooldown || p.restoreBlocked)
 		return false;
 	for (const auto& pair : m_peers)
-		if ((pair.second.lease || pair.second.pending) && pair.second.ip == f.ip)
+		if ((pair.second.lease || pair.second.pending) && pair.second.ip == rfIP)
 			return false;
 	p = Peer{};
 	p.session = ++m_session;
-	p.ip = f.ip;
+	p.ip = rfIP;
 	p.mfid = 0x90U; // Motorola auto-address profile, standard MFID 0 also accepted
 	p.lease = f.request;
 	p.recovering = true;
 	p.recoveryWindow = 50000U;
 	p.next = 1U;
-	if (m_link->write(Link::UP,f.id,p.session,p.lease,p.ip,3U))
+	if (reportAddress(f.id,p,false))
 		return true;
 	p = Peer{};
 	return false;
@@ -240,7 +311,7 @@ bool CP25FNE::finish(const Link::Frame& f)
 	if (!m_link || f.op != Link::FINISH || !f.request || f.flags || !f.data.empty() || it == m_peers.end())
 		return false;
 	Peer& p = it->second;
-	if (!p.lease || !p.udpPending || p.arsPending || f.session != p.session || f.ip != p.ip || f.request != p.requestID)
+	if (!p.lease || !p.udpPending || p.arsPending || f.session != p.session || f.ip != logicalIP(f.id,p) || f.request != p.requestID)
 		return false;
 	p.udpPending = p.requestID = 0U;
 	p.arq = RetryState{};
@@ -251,7 +322,7 @@ void CP25FNE::status(unsigned int id, Peer& p, unsigned int result)
 {
 	p.arq = RetryState{};
 	if (m_link && p.requestID)
-		m_link->write(Link::STATUS,id,p.session,p.requestID,p.ip,result);
+		m_link->write(Link::STATUS,id,p.session,p.requestID,logicalIP(id,p),result);
 	p.requestID=0U;
 }
 
@@ -265,7 +336,25 @@ CP25FNE::Event CP25FNE::forward(Peer& p,const CP25PDU& pdu,CP25NID& nid,Reply& r
 		udp.sport == TMS_PORT && udp.dport == TMS_PORT && udp.size == 4U &&
 		!udp.payload[0] && udp.payload[1] == 2U && (udp.payload[2] & 31U) == 31U && !udp.payload[3];
 	const unsigned int renewal = service && p.lease <= 60000U ? 3600000U : 0U;
-	if (!m_link->write(Link::RX,pdu.llid(),p.session,renewal,p.ip,0,ip,size))
+	const uint32_t src = logicalIP(pdu.llid(),p);
+	uint32_t dst = udp.dst;
+	if (m_firstIP && dst != SERVER && dst != 0xD0000021U) {
+		for (const auto& pair : m_peers)
+			if (pair.second.lease && !pair.second.recovering && pair.second.ip == dst) {
+				dst = logicalIP(pair.first,pair.second);
+				break;
+			}
+	}
+	unsigned char translated[1024U];
+	if (src != udp.src || dst != udp.dst) {
+		CP25UDP packet = udp;
+		packet.src = src;
+		packet.dst = dst;
+		if (packet.encode(translated,sizeof(translated),uint16_t(ip[4] << 8 | ip[5])) != size)
+			return Event::UDP_BAD;
+		ip = translated;
+	}
+	if (!m_link->write(Link::RX,pdu.llid(),p.session,renewal,src,0,ip,size))
 		return Event::NONE;
 	if (service) p.tmsWindow = 0U;
 	if (renewal) p.lease = renewal;
@@ -284,15 +373,19 @@ CP25FNE::Event CP25FNE::transmit(const Link::Frame& f,CP25NID& nid,bool idle,Rep
 	CP25UDP udp;
 	auto it=m_peers.find(f.id);
 	if (!f.request || it==m_peers.end() || !it->second.lease || f.session!=it->second.session ||
-		f.ip!=it->second.ip || f.data.size()>MAX_TEXT_PACKET || !udp.decode(f.data.data(),f.data.size()) ||
+		f.ip!=logicalIP(f.id,it->second) || f.data.size()>MAX_TEXT_PACKET || !udp.decode(f.data.data(),f.data.size()) ||
 		udp.src!=SERVER || udp.dst!=f.ip || udp.src==udp.dst || udp.sport!=udp.dport ||
-		(udp.dport!=ARS_PORT && udp.dport!=TMS_PORT))
+		(udp.dport!=ARS_PORT && udp.dport!=TMS_PORT && udp.dport!=LRRP_PORT))
+		return reject(Link::INVALID);
+	// Only the one-shot immediate request with a four-byte transaction ID.
+	static const unsigned char immediate[] = {0x05U,0x06U,0x22U,0x04U};
+	if (udp.dport==LRRP_PORT && (udp.size!=8U || ::memcmp(udp.payload,immediate,sizeof(immediate))))
 		return reject(Link::INVALID);
 	Peer& p=it->second;
 	if (!idle || p.udpPending) return reject(Link::BUSY);
 	const bool ars=udp.dport==ARS_PORT;
 	static const unsigned char probe[] = {0U,3U,0xF0U,0U,3U};
-	const bool check = !ars && udp.size == sizeof(probe) && !::memcmp(udp.payload,probe,sizeof(probe));
+	const bool check = udp.dport==TMS_PORT && udp.size == sizeof(probe) && !::memcmp(udp.payload,probe,sizeof(probe));
 	if (p.recovering ? !check : (!ars && !p.arsReady))
 		return reject(Link::INVALID);
 	const unsigned int ns=ars ? 0U : p.next;
@@ -304,7 +397,15 @@ CP25FNE::Event CP25FNE::transmit(const Link::Frame& f,CP25NID& nid,bool idle,Rep
 		preamble(reply.air+reply.length,nid,P25_DUID_TERM,term);
 		reply.length+=term;
 	}
-	if (!appendUDP(p,reply,nid,header,f.data.data(),f.data.size())) {
+	const unsigned char* payload = f.data.data();
+	unsigned char translated[MAX_TEXT_PACKET];
+	if (p.ip != f.ip) {
+		udp.dst = p.ip;
+		if (udp.encode(translated,sizeof(translated),uint16_t(payload[4] << 8 | payload[5])) != f.data.size())
+			return reject(Link::INVALID);
+		payload = translated;
+	}
+	if (!appendUDP(p,reply,nid,header,payload,f.data.size())) {
 		reply.length=0U;
 		return reject(Link::INVALID);
 	}
@@ -314,7 +415,7 @@ CP25FNE::Event CP25FNE::transmit(const Link::Frame& f,CP25NID& nid,bool idle,Rep
 	p.udpPending=12000U;
 	p.udpNS=reply.ns=ns;
 	p.next=(ns+1U)&7U;
-	m_link->write(Link::STATUS,f.id,f.session,f.request,p.ip,Link::QUEUED);
+	m_link->write(Link::STATUS,f.id,f.session,f.request,f.ip,Link::QUEUED);
 	return Event::GATEWAY_TX;
 }
 
@@ -458,7 +559,7 @@ void CP25FNE::clock(unsigned int ms)
 unsigned int CP25FNE::registeredIP(unsigned int id) const
 {
 	auto it = m_peers.find(id);
-	return it != m_peers.end() && it->second.lease && !it->second.recovering ? it->second.ip : 0U;
+	return it != m_peers.end() && it->second.lease && !it->second.recovering ? logicalIP(id,it->second) : 0U;
 }
 
 unsigned int CP25FNE::dueProbe() const
@@ -675,7 +776,7 @@ CP25FNE::Event CP25FNE::receiveText(Peer& peer, const CP25PDU& pdu, CP25NID& nid
 	reply.units = static_cast<unsigned int>(msg.text.size());
 	const bool echo = msg.address == 2U;
 	const unsigned int target = echo ? pdu.llid() : msg.address;
-	const unsigned int dst = registeredIP(target);
+	const unsigned int dst = registeredIP(target) ? m_peers.at(target).ip : 0U;
 	if (echo ? (!m_echo || (udp.dst != SERVER && udp.dst != 0xD0000021U)) :
 		(!m_route || target == pdu.llid() || pdu.llid() == 2U || !dst || dst == SERVER ||
 		 dst == 0xD0000021U || (udp.dst != SERVER && udp.dst != dst)))
@@ -777,7 +878,7 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 			peer.pending = 0U;
 			peer.lease = 3600000U;
 			peer.session=++m_session;
-			if (m_link) m_link->write(Link::UP,id,peer.session,peer.lease,peer.ip);
+			if (m_link) reportAddress(id,peer,false);
 			if (!m_link && m_tmsProbe && !m_ars) {
 				peer.probeDelay = 2800U;
 				peer.probeWindow = 15000U;
@@ -810,7 +911,8 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 			reply.arsStatus = error ? error : "device";
 		// Only a zero-address CONNECT may switch from the local fallback
 		// to the exact Motorola auto-address derived from this same LLID.
-		const bool autoIP = ars && !error && peer.assignedIP && udp.src == (0xD0000001U | (id << 4));
+		const bool autoIP = ars && !error && peer.assignedIP && (!m_firstIP || m_motorola) &&
+			udp.src == (0xD0000001U | (id << 4));
 		const bool text = (m_echo || m_route) && peer.tmsReady && h[0U] == 0x56U && udp.sport == TMS_PORT &&
 			udp.dport == TMS_PORT && udp.size != 4U;
 		const bool local = udp.dst == SERVER || ((text || (m_link && !ars)) && localDestination(udp.dst));
@@ -829,7 +931,9 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 			return result;
 		}
 		if (m_link && !ars) {
-			if (!canSend || h[0U]!=0x56U || !peer.arsReady || udp.sport!=TMS_PORT || udp.dport!=TMS_PORT)
+			const bool report = udp.sport==LRRP_PORT && udp.dport==LRRP_PORT && udp.dst==SERVER &&
+				udp.size>=2U && udp.payload[0]==0x07U && udp.payload[1]+2U==udp.size;
+			if (!canSend || h[0U]!=0x56U || !peer.arsReady || (!report && (udp.sport!=TMS_PORT || udp.dport!=TMS_PORT)))
 				return Event::NONE;
 			return forward(peer,pdu,nid,reply,pdu.data(),pdu.size());
 		}
@@ -847,9 +951,10 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 			}
 			if (m_link) {
 				if (!m_link->connected()) return Event::NONE;
-				if (peer.ip!=udp.src)
-					m_link->write(Link::IP,id,peer.session,peer.lease,udp.src);
-				peer.ip=udp.src;
+				if (peer.ip!=udp.src) {
+					peer.ip=udp.src;
+					if (!reportAddress(id,peer,true)) return Event::NONE;
+				}
 				peer.assignedIP=false;
 				peer.arsDelay=1000U;
 				peer.arsReady=false;
@@ -921,8 +1026,12 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 		return Event::NONE;
 	const unsigned char* addr = pdu.data() + 8U;
 	uint32_t ip = (uint32_t(addr[0U]) << 24) | (addr[1U] << 16) | (addr[2U] << 8) | addr[3U];
-	const bool assigned = ip == 0U;
-	if (assigned)
+	const bool assigned = ip == 0U || (m_motorola && ip == (0xD0000001U | (id << 4)));
+	if (m_firstIP) {
+		const uint32_t reserved = reservedIP(id);
+		if (!reserved || (!assigned && ip != reserved)) return Event::CONFLICT;
+		ip = reserved;
+	} else if (assigned)
 		ip = 0x0A000000U | id; // local RF namespace only
 	if (m_link && (id==2U || ip==SERVER || ip==0xD0000021U)) return Event::CONFLICT;
 	for (const auto& pair : m_peers) {
@@ -949,6 +1058,7 @@ CP25FNE::Event CP25FNE::process(const CP25PDU& pdu, CP25NID& nid, bool canSend, 
 	peer.cooldown = 1000U;
 	peer.lease = 0U;
 	reply.ns = peer.ns;
+	reply.expectedIP = ip;
 	encode(reply, nid, pdu, false, 0U);
 	encode(reply, nid, pdu, true, ip);
 	return Event::OFFER;

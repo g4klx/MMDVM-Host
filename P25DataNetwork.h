@@ -8,7 +8,8 @@
 // Single non-blocking loopback connection. No radio payload logging.
 class CP25DataNetwork {
 public:
-	enum Op { HELLO=1, UP, IP, DOWN, RX, TX, STATUS, PING, PONG, POSITION, SNAPSHOT, RESTORE, FINISH };
+	enum Op { HELLO=1, UP, IP, DOWN, RX, TX, STATUS, PING, PONG, POSITION, SNAPSHOT, RESTORE, FINISH, IP_POOL };
+	static constexpr unsigned int RF_ALIAS = 4U;
 	enum Result { QUEUED=1, ACK, NACK, BUSY, INVALID, TIMEOUT };
 	struct Frame {
 		unsigned int op=0, flags=0, id=0, session=0, request=0, ip=0;

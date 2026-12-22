@@ -678,11 +678,14 @@ bool CP25Control::receivePDU(const unsigned char* data, unsigned int length)
 	return true;
 }
 
-void CP25Control::configureFNE(const std::string& ids, bool tmsProbe, bool ars, bool echo, bool route, bool singlePDU)
+void CP25Control::configureFNE(const std::string& ids, bool tmsProbe, bool ars, bool echo, bool route, bool singlePDU,
+	const std::string& pool, bool motorola)
 {
 	m_fne.setSinglePDU(singlePDU);
-	if (!m_fne.configure(ids, tmsProbe, ars, echo, route))
-		LogError("P25, invalid FNEIds, registration disabled");
+	if (!m_fne.configure(ids, tmsProbe, ars, echo, route, pool, motorola))
+		LogError("P25, invalid FNEIds or FNEIPPool, registration disabled");
+	else if (!pool.empty() && !ids.empty())
+		LogInfo("P25, FNE IP pool %s, Motorola RF alias %s", pool.c_str(), motorola ? "enabled" : "disabled");
 }
 
 bool CP25Control::allowFNE(unsigned int id) const
@@ -773,6 +776,12 @@ void CP25Control::reportFNE(unsigned int id, CP25FNE::Event event, const CP25FNE
 	json["action"] = action;
 	json["llid"] = id;
 	json["ns"] = reply.ns;
+	if (event == Event::OFFER || event == Event::REGISTERED) {
+		const auto ip = event == Event::OFFER ? reply.expectedIP : m_fne.registeredIP(id);
+		json["ip"] = std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 255U) + "." +
+			std::to_string((ip >> 8) & 255U) + "." + std::to_string(ip & 255U);
+		LogMessage("P25, FNE %s IP %s, LLID %u",action,json["ip"].get<std::string>().c_str(),id);
+	}
 	if (event == Event::SELECTIVE_RETRY || event == Event::REQUEST_RETRY) {
 		LogMessage("P25, FNE %s %u, block mask $%08X, LLID %u",
 			event == Event::REQUEST_RETRY ? "inbound request" : "selective retry", reply.attempt, unsigned(reply.retryMask), id);

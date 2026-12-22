@@ -417,6 +417,40 @@ int main()
 	assert(recovered > 0U);
 	Frame otherID = readFrame(), truncated = readFrame(), loop = readFrame();
 	Frame fallback = readFrame(), explicitIP = readFrame(), occupied = readFrame(), wrongServer = readFrame();
+	const std::string pool = "10.25.0.10-10.25.0.41";
+	constexpr uint32_t poolFirst = 0x0A19000AU;
+	for (const char* bad : {"10.25.0.1", "10.25.0.1-10.25.0.1", "10.25.0.10-10.25.0.9",
+		"10.25.0.0-10.25.0.10", "10.25.0.1-10.25.0.255", "10.25.0.1-10.25.1.1",
+		"10.25.0.1-10.25.0.256", "10.25.0.10-10.25.0.41x", "10.0.0.1-10.0.0.3",
+		"203.0.113.1-203.0.113.2", "10.25.0.01-10.25.0.41"}) {
+		assert(!fne.configure("1000001,66052",true,true,false,false,bad));
+		assert(process(fallback) == Event::NONE);
+	}
+	assert(!fne.configure("2",true,true,false,false,pool));
+	assert(!fne.configure("1000001",true,true,false,false,"",true));
+	assert(fne.configure("1000001,66052",true,true,false,false,pool));
+	assert(fne.reservedIP(1000001U)==poolFirst && fne.reservedIP(b)==poolFirst+1 && !fne.reservedIP(a));
+	assert(process(arsConnect)==Event::CONFLICT && !reply.length);
+	assert(process(fallback)==Event::OFFER && reply.expectedIP==poolFirst);
+	assert(pdu.append(reply.air+63U,72U)==Result::COMPLETE);
+	assert(pdu.size()==12U && !std::memcmp(pdu.data()+8U,"\x0A\x19\x00\x0A",4U));
+	assert(!fne.registeredIP(1000001U));
+	assert(process(arsAck)==Event::REGISTERED && fne.registeredIP(1000001U)==poolFirst);
+	assert(process(request)==Event::UDP_WRONG_ADDRESS && !reply.length);
+	fne.clock(3600000U);
+	assert(!fne.registeredIP(1000001U) && fne.reservedIP(1000001U)==poolFirst);
+	assert(fne.configure("66051,66052",false,false,false,false,"10.1.2.3-10.1.2.4"));
+	assert(process(second)==Event::OFFER && process(ackB)==Event::REGISTERED);
+	assert(process(connect)==Event::OFFER && process(ackA)==Event::REGISTERED);
+	assert(fne.registeredIP(a)==0x0A010203U && fne.registeredIP(b)==0x0A010204U);
+	fne.clock(1000U); // wait for the registration response cooldown
+	assert(process(conflict)==Event::CONFLICT);
+	assert(process(app)==Event::UDP_RX && reply.udp.src==fne.registeredIP(a));
+	assert(fne.configure("1000001",true,true,false,false,pool,true));
+	assert(process(fallback)==Event::OFFER && process(arsAck)==Event::REGISTERED);
+	assert(process(arsWrongIP)==Event::UDP_WRONG_ADDRESS);
+	assert(process(request)==Event::ARS_SENT && fne.registeredIP(1000001U)==poolFirst);
+	checkAir(reply.air + 63U, success, 117U, nid);
 	assert(fne.configure("1000001,66052", true, true));
 	assert(process(request) == Event::NONE);
 	assert(process(arsConnect) == Event::OFFER && process(arsAck) == Event::REGISTERED);
@@ -595,6 +629,96 @@ int main()
 		f.data.clear();
 		assert(!service.restore(f));
 		service = CP25FNE{};
+		// On the TCP side all datagrams use the reservation. On RF the
+		// APX keeps its automatic address and both checksums must validate.
+		Link pooled;
+		pooled.configure(ntohs(addr.sin_port),radio);
+		pooled.clock(1U);
+		for (unsigned int i=0; i<100 && !pooled.connected(); ++i) {
+			::usleep(1000);
+			pooled.clock(1U);
+		}
+		assert(pooled.connected());
+		int conn=::accept(listener,nullptr,nullptr);
+		timeval timeout{2,0};
+		assert(conn>=0 && !::setsockopt(conn,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)));
+		auto next = [&](unsigned int op) {
+			pooled.clock(1U);
+			uint32_t n=0U;
+			assert(::recv(conn,&n,4,MSG_WAITALL)==4);
+			n=ntohl(n);
+			assert(n>=24 && n<=1048);
+			Frame buf(n);
+			assert(::recv(conn,buf.data(),n,MSG_WAITALL)==int(n));
+			assert(buf[5]==op);
+			return buf;
+		};
+		assert(service.configure("1000001",false,false,false,false,pool,true));
+		service.attach(&pooled);
+		service.snapshot();
+		next(Link::HELLO);
+		Frame ranges=next(Link::IP_POOL);
+		assert(ranges[6]==1 && ranges.size()==28 && ranges[19]==41 && ranges[23]==10 && ranges[27]==65);
+		next(Link::SNAPSHOT);
+		assert(submit(fallback)==Event::OFFER && submit(arsAck)==Event::REGISTERED);
+		assert(next(Link::UP)[23]==10U);
+		assert(submit(request)==Event::GATEWAY_RX);
+		Frame change=next(Link::IP);
+		assert(change[6]==Link::RF_ALIAS && change[23]==10U);
+		Frame incoming=next(Link::RX);
+		CP25UDP datagram;
+		assert(datagram.decode(incoming.data()+24,incoming.size()-24));
+		assert(datagram.src==poolFirst && datagram.dst==CP25FNE::SERVER && datagram.dport==4005);
+		assert(incoming[23]==10 && datagram.size==19);
+		service=CP25FNE{};
+		assert(service.configure("1000001",false,false,false,false,pool,true));
+		service.attach(&pooled);
+		service.snapshot();
+		next(Link::IP_POOL);
+		next(Link::SNAPSHOT);
+		f.flags=Link::RF_ALIAS;
+		f.ip=poolFirst+1;
+		assert(!service.restore(f));
+		f.ip=poolFirst;
+		assert(service.restore(f));
+		assert(next(Link::UP)[6]==(Link::RF_ALIAS|3U));
+		f.op=Link::TX;
+		f.session=1;
+		f.data.resize(33);
+		packet.dst=poolFirst;
+		assert(packet.encode(f.data.data(),33,1)==33);
+		assert(service.transmit(f,nid,true,reply)==Event::GATEWAY_TX);
+		assert(next(Link::STATUS)[23]==10);
+		assert(pdu.append(reply.air+36,117)==Result::COMPLETE);
+		assert(datagram.decode(pdu.data(),pdu.size()) && datagram.dst==0xD0F42411U);
+		assert(submit(ready)==Event::GATEWAY_RX && service.registeredIP(radio)==poolFirst);
+		incoming=next(Link::RX);
+		assert(datagram.decode(incoming.data()+24,incoming.size()-24) && datagram.src==poolFirst);
+		// A gateway may query a registered radio once. Do not pass through
+		// arbitrary data, triggered tracking or TMS probes on the location port.
+		f.op=Link::FINISH;
+		f.flags=0U;
+		f.data.clear();
+		assert(service.finish(f));
+		f.op=Link::TX;
+		++f.request;
+		unsigned char location[] = {0x09,6,0x22,4,0,0,0,1};
+		CP25UDP query{CP25FNE::SERVER,poolFirst,4001U,4001U,location,sizeof(location)};
+		f.data.resize(36U);
+		assert(query.encode(f.data.data(),36,2)==36);
+		assert(service.transmit(f,nid,true,reply)==Event::NONE);
+		assert(next(Link::STATUS)[6]==Link::INVALID);
+		location[0]=0x05U;
+		assert(query.encode(f.data.data(),36,2)==36);
+		assert(service.transmit(f,nid,false,reply)==Event::NONE);
+		assert(next(Link::STATUS)[6]==Link::BUSY);
+		assert(service.transmit(f,nid,true,reply)==Event::GATEWAY_TX);
+		assert(next(Link::STATUS)[6]==Link::QUEUED);
+		assert(pdu.append(reply.air+36,117)==Result::COMPLETE);
+		assert(datagram.decode(pdu.data(),pdu.size()) && datagram.dst==0xD0F42411U &&
+			datagram.dport==4001U && datagram.size==8U && !::memcmp(datagram.payload,location,8));
+		service=CP25FNE{};
+		::close(conn);
 		::close(client);
 		::close(listener);
 	}

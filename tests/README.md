@@ -10,6 +10,8 @@ The single-PDU length sweep checks 1 through 200 UTF-16 units. Each RF burst is 
 
 With SelfOnly enabled, a second station needs both WhiteList and FNEIds for registration replies. The modem queue test checks each filter independently and verifies that listen-only mode suppresses replies even when both allow the station.
 
+Pool tests decode the actual ACCEPT, exercise malformed ranges, capacity, explicit IP conflicts, expiry and strict registration. The loopback test checks IP_POOL ordering, the RF alias flag, checksums of translated ARS and TMS datagrams and RESTORE after a new host snapshot. Legacy registration vectors must keep passing when the pool is omitted.
+
 `P25PDUVectors.bin` contains 181 synthetic 216-byte modem frames without serial framing or RSSI. The test passes sync flags separately. Physical sync and NID are placeholders in the generated boundary cases. The control test sets the NID before injecting such a frame.
 
 | Frames (1-based) | Input |

@@ -34,7 +34,8 @@ public:
 		uint32_t retryMask = 0U;
 		unsigned int attempt = 0U;
 	};
-	bool configure(const std::string& ids, bool tmsProbe = false, bool ars = false, bool echo = false, bool route = false);
+	bool configure(const std::string& ids, bool tmsProbe = false, bool ars = false, bool echo = false, bool route = false,
+		const std::string& pool = "", bool motorola = false);
 	void setEchoGreeting(const std::u16string& text) { m_greeting = text; }
 	void setSinglePDU(bool enabled) { m_singlePDU = enabled; }
 	void attach(CP25DataNetwork* link) { m_link=link; }
@@ -48,6 +49,7 @@ public:
 	Event repair(CP25PDU& pdu, CP25NID& nid, bool canSend, Reply& reply);
 	Event process(const CP25PDU& pdu, CP25NID& nid, bool canSend, Reply& reply);
 	unsigned int registeredIP(unsigned int id) const;
+	unsigned int reservedIP(unsigned int id) const;
 	unsigned int dueProbe() const;
 	Event probe(unsigned int id, CP25NID& nid, Reply& reply);
 	bool sendUDP(unsigned int id, CP25NID& nid, const CP25UDP& udp, Reply& reply);
@@ -124,6 +126,12 @@ private:
 	unsigned int m_nextTextID = 1U;
 	uint16_t m_ident = 0x5177U;
 	std::map<unsigned int, Peer> m_peers;
+	// Reservations survive disconnects and reset. Peer::ip is the observed RF address.
+	std::vector<unsigned int> m_order;
+	uint32_t m_firstIP = 0U, m_lastIP = 0U;
+	bool m_motorola = false;
+	uint32_t logicalIP(unsigned int id, const Peer& peer) const;
+	bool reportAddress(unsigned int id, const Peer& peer, bool changed);
 };
 #endif
 #endif

@@ -195,6 +195,8 @@ public:
 	bool         getP25SelfOnly() const;
 	std::vector<unsigned int> getP25WhiteList() const;
 	std::string  getP25FNEIds() const { return m_p25FNEIds; }
+	std::string  getP25FNEIPPool() const { return m_p25FNEIPPool; }
+	bool         getP25FNEIPMotorola() const { return m_p25FNEIPMotorola; }
 	bool getP25DataEnabled() const { return m_p25DataEnabled; }
 	unsigned int getP25DataPort() const { return m_p25DataPort; }
 	bool         getP25FNETMSProbe() const { return m_p25FNETMSProbe; }
@@ -517,6 +519,8 @@ private:
 	bool         m_p25SelfOnly;
 	std::vector<unsigned int> m_p25WhiteList;
 	std::string  m_p25FNEIds;
+	std::string  m_p25FNEIPPool;
+	bool         m_p25FNEIPMotorola = false;
 	bool         m_p25FNETMSProbe = false;
 	bool         m_p25DataEnabled = false;
 	unsigned int m_p25DataPort = 42030U;

@@ -903,6 +903,10 @@ bool CConf::read()
 			}
 			else if (::strcmp(key, "FNEIds") == 0)
 				m_p25FNEIds = value;
+			else if (::strcmp(key, "FNEIPPool") == 0)
+				m_p25FNEIPPool = value;
+			else if (::strcmp(key, "FNEIPMotorola") == 0)
+				m_p25FNEIPMotorola = ::strcmp(value, "1") == 0;
 			else if (::strcmp(key, "FNETMSProbe") == 0)
 				m_p25FNETMSProbe = ::strcmp(value, "1") == 0;
 			else if (::strcmp(key, "FNEARS") == 0)

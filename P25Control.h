@@ -61,7 +61,7 @@ public:
 
 	void enable(bool enabled);
 	void configureFNE(const std::string& ids, bool tmsProbe = false, bool ars = false, bool echo = false,
-		bool route = false, bool singlePDU = false);
+		bool route = false, bool singlePDU = false, const std::string& pool = "", bool motorola = false);
 
 private:
 	unsigned int               m_nac;
