@@ -18,12 +18,11 @@
 */
 
 #include "P25Control.h"
+#include "ListenOnly.h"
 #include "P25Defines.h"
-#include "P25Trellis.h"
 #include "P25Utils.h"
 #include "Utils.h"
 #include "Sync.h"
-#include "CRC.h"
 #include "Log.h"
 
 #if defined(USE_P25)
@@ -100,7 +99,6 @@ m_rfErrs(0U),
 // m_rfUndecodableLC(0U),
 m_netFrames(0U),
 m_netLost(0U),
-m_rfDataFrames(0U),
 m_nid(nac),
 m_lastDUID(P25_DUID_TERM),
 m_audio(),
@@ -118,9 +116,8 @@ m_netLDU1(nullptr),
 m_netLDU2(nullptr),
 m_lastIMBE(nullptr),
 m_rfLDU(nullptr),
-m_rfPDU(nullptr),
-m_rfPDUCount(0U),
-m_rfPDUBits(0U),
+m_rfPDU(),
+m_pduTimer(1000U, 0U, 750U),
 m_rssiMapper(rssiMapper),
 m_rssi(0),
 m_maxRSSI(0),
@@ -148,9 +145,6 @@ m_enabled(true)
 	m_rfLDU = new unsigned char[P25_LDU_FRAME_LENGTH_BYTES];
 	::memset(m_rfLDU, 0x00U, P25_LDU_FRAME_LENGTH_BYTES);
 
-	m_rfPDU = new unsigned char[P25_MAX_PDU_COUNT * P25_LDU_FRAME_LENGTH_BYTES + 2U];
-	::memset(m_rfPDU, 0x00U, P25_MAX_PDU_COUNT * P25_LDU_FRAME_LENGTH_BYTES + 2U);
-
 	setSoftId("");
 }
 
@@ -162,7 +156,6 @@ CP25Control::~CP25Control()
 	delete[] m_netLDU2;
 	delete[] m_lastIMBE;
 	delete[] m_rfLDU;
-	delete[] m_rfPDU;
 }
 
 bool CP25Control::writeModem(unsigned char* data, unsigned int len)
@@ -172,7 +165,18 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 	if (!m_enabled)
 		return false;
 
-	bool sync = data[1U] == 0x01U;
+	if (len == 0U)
+		return false;
+
+	const bool sync = len > 1U && data[1U] == 0x01U;
+	if (m_rfPDU.active()) {
+		if (data[0U] == TAG_DATA && len > 2U && data[1U] == 0x00U)
+			return receivePDU(data + 2U, len - 2U);
+		LogMessage("P25, incomplete RF PDU interrupted, LLID %u, blocks %u/%u, reason %s",
+			m_rfPDU.llid(), m_rfPDU.blockIndex(), m_rfPDU.blocks(),
+			data[0U] == TAG_LOST ? "lost" : (sync ? "new sync" : "modem frame"));
+		resetPDU();
+	}
 
 	if ((data[0U] == TAG_LOST) && (m_rfState == RPT_RF_STATE::AUDIO)) {
 		bool           grp = m_rfData.getLCF() == P25_LCF_GROUP;
@@ -199,20 +203,12 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 		return false;
 	}
 
-	if ((data[0U] == TAG_LOST) && (m_rfState == RPT_RF_STATE::DATA)) {
-		m_rfState    = RPT_RF_STATE::LISTENING;
-		m_rfPDUCount = 0U;
-		m_rfPDUBits  = 0U;
-
-		return false;
-	}
-
 	if (data[0U] == TAG_LOST) {
 		m_rfState = RPT_RF_STATE::LISTENING;
 		return false;
 	}
 
-	if (!sync && (m_rfState == RPT_RF_STATE::LISTENING))
+	if (len < 17U || (!sync && (m_rfState == RPT_RF_STATE::LISTENING)))
 		return false;
 
 	// Decode the NID
@@ -231,15 +227,19 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 			case P25_DUID_LDU1:
 				duid = P25_DUID_LDU2;
 				break;
-			case P25_DUID_PDU:
-				duid = P25_DUID_PDU;
-				break;
 			case P25_DUID_TSDU:
 				duid = P25_DUID_TSDU;
 				break;
 			default:
 				break;
 		}
+	}
+
+	// A continuation is consumed above, before attempting to decode another NID.
+	if (duid == P25_DUID_PDU) {
+		if (!valid || !sync || m_rfState != RPT_RF_STATE::LISTENING)
+			return false;
+		return receivePDU(data + 2U, len - 2U);
 	}
 
 	// Have we got RSSI bytes on the end of a P25 LDU?
@@ -337,7 +337,7 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 			}
 */
 			// Must look at the link control before encodeLDU1 below rewrites it
-			if (m_aprs != nullptr)
+			if (!g_listenOnly && (m_aprs != nullptr || m_dataLink.connected()))
 				checkEmbeddedGPS(data + 2U);
 
 			// Regenerate Sync
@@ -435,13 +435,6 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 			return true;
 		}
 	} else if (duid == P25_DUID_TSDU) {
-		if (m_rfState != RPT_RF_STATE::DATA) {
-			m_rfPDUCount = 0U;
-			m_rfPDUBits = 0U;
-			m_rfState = RPT_RF_STATE::DATA;
-			m_rfDataFrames = 0U;
-		}
-	
 		bool ret = m_rfData.decodeTSDU(data + 2U);
 		if (!ret) {
 			m_lastDUID = duid;
@@ -594,112 +587,232 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 				writeQueueRF(data, P25_TERM_FRAME_LENGTH_BYTES + 2U);
 			}
 		}
-	} else if (duid == P25_DUID_PDU) {
-		if (m_rfState != RPT_RF_STATE::DATA) {
-			m_rfPDUCount   = 0U;
-			m_rfPDUBits    = 0U;
-			m_rfState      = RPT_RF_STATE::DATA;
-			m_rfDataFrames = 0U;
-		}
-
-		unsigned int start = m_rfPDUCount * P25_LDU_FRAME_LENGTH_BITS;
-
-		unsigned char buffer[P25_LDU_FRAME_LENGTH_BYTES];
-		unsigned int bits = CP25Utils::decode(data + 2U, buffer, start, start + P25_LDU_FRAME_LENGTH_BITS);
-
-		for (unsigned int i = 0U; i < bits; i++, m_rfPDUBits++) {
-			bool b = READ_BIT(buffer, i);
-			WRITE_BIT(m_rfPDU, m_rfPDUBits, b);
-		}
-
-		if (m_rfPDUCount == 0U) {
-			CP25Trellis trellis;
-			unsigned char header[P25_PDU_HEADER_LENGTH_BYTES];
-			bool valid = trellis.decode12(m_rfPDU + P25_SYNC_LENGTH_BYTES + P25_NID_LENGTH_BYTES, header);
-			if (valid)
-				valid = CCRC::checkCCITT162(header, P25_PDU_HEADER_LENGTH_BYTES);
-
-			if (valid) {
-				unsigned int llId = (header[3U] << 16) + (header[4U] << 8) + header[5U];
-				unsigned int sap  = header[1U] & 0x3FU;
-				m_rfDataFrames    = header[6U] & 0x7FU;
-
-				LogMessage("P25, received RF data transmission for Local Link Id %u, SAP %u, %u blocks", llId, sap, m_rfDataFrames);
-			} else {
-				m_rfPDUCount   = 0U;
-				m_rfPDUBits    = 0U;
-				m_rfState      = RPT_RF_STATE::LISTENING;
-				m_rfDataFrames = 0U;
-			}
-		}
-
-		if (m_rfState == RPT_RF_STATE::DATA) {
-			m_rfPDUCount++;
-
-			unsigned int bitLength = ((m_rfDataFrames + 1U) * P25_PDU_FEC_LENGTH_BITS) + P25_SYNC_LENGTH_BITS + P25_NID_LENGTH_BITS;
-
-			if (m_rfPDUBits >= bitLength) {
-				unsigned int offset = P25_SYNC_LENGTH_BYTES + P25_NID_LENGTH_BYTES;
-
-				// Regenerate the PDU header
-				CP25Trellis trellis;
-				unsigned char header[P25_PDU_HEADER_LENGTH_BYTES];
-				trellis.decode12(m_rfPDU + offset, header);
-				trellis.encode12(header, m_rfPDU + offset);
-				offset += P25_PDU_FEC_LENGTH_BITS;
-
-				// Regenerate the PDU data
-				for (unsigned int i = 0U; i < m_rfDataFrames; i++) {
-					unsigned char data[P25_PDU_CONFIRMED_LENGTH_BYTES];
-
-					bool valid = trellis.decode34(m_rfPDU + offset, data);
-					if (valid) {
-						trellis.encode34(data, m_rfPDU + offset);
-					} else {
-						valid = trellis.decode12(m_rfPDU + offset, data);
-						if (valid)
-							trellis.encode12(data, m_rfPDU + offset);
-					}
-
-					offset += P25_PDU_FEC_LENGTH_BITS;
-				}
-
-				unsigned char pdu[1024U];
-
-				// Add the data
-				unsigned int newBitLength = CP25Utils::encode(m_rfPDU, pdu + 2U, bitLength);
-				unsigned int newByteLength = newBitLength / 8U;
-				if ((newBitLength % 8U) > 0U)
-					newByteLength++;
-
-				// Regenerate Sync
-				CSync::addP25Sync(pdu + 2U);
-
-				// Regenerate NID
-				m_nid.encode(pdu + 2U, P25_DUID_PDU);
-
-				// Add busy bits, inbound busy
-				addBusyBits(pdu + 2U, newBitLength, false, true);
-
-				if (m_duplex) {
-					pdu[0U] = TAG_DATA;
-					pdu[1U] = 0x00U;
-					writeQueueRF(pdu, newByteLength + 2U);
-				}
-
-				LogMessage("P25, ended RF data transmission");
-
-				m_rfPDUCount = 0U;
-				m_rfPDUBits = 0U;
-				m_rfState = RPT_RF_STATE::LISTENING;
-				m_rfDataFrames = 0U;
-			}
-
-			return true;
-		}
 	}
 
 	return false;
+}
+
+void CP25Control::resetPDU()
+{
+	m_rfPDU.reset();
+	m_pduTimer.stop();
+	m_rfState = RPT_RF_STATE::LISTENING;
+}
+
+bool CP25Control::receivePDU(const unsigned char* data, unsigned int length)
+{
+	// The modem may append a two-byte RSSI sample to a full LDU.
+	if (length == P25_LDU_FRAME_LENGTH_BYTES + 2U)
+		length -= 2U;
+
+	auto result = m_rfPDU.append(data, length, true);
+	if (result == CP25PDU::Result::MORE) {
+		LogMessage("P25, RF PDU awaiting continuation, LLID %u, SAP $%02X, blocks %u/%u",
+			m_rfPDU.llid(), m_rfPDU.sap(), m_rfPDU.blockIndex(), m_rfPDU.blocks());
+		m_rfState = RPT_RF_STATE::DATA;
+		m_pduTimer.start();
+		return true;
+	}
+
+	if (result == CP25PDU::Result::PARTIAL) {
+		const unsigned int id = m_rfPDU.llid();
+		const bool idle = allowFNE(id) && m_netState == RPT_NET_STATE::IDLE && m_queue.isEmpty() &&
+			!(m_rfTimeout.isRunning() && m_rfTimeout.hasExpired());
+		CP25FNE::Reply reply;
+		const auto event = m_fne.repair(m_rfPDU,m_nid,idle,reply);
+		if (event != CP25FNE::Event::REPAIRED) {
+			reportFNE(id,event,reply);
+			resetPDU();
+			return event == CP25FNE::Event::REQUEST_RETRY;
+		}
+		LogMessage("P25, FNE inbound packet repaired, LLID %u, N(S) %u, CRC32 OK",id,reply.ns);
+		result = CP25PDU::Result::COMPLETE;
+	}
+	// Only validated PDUs are passed to the optional local services.
+	if (result != CP25PDU::Result::COMPLETE) {
+		using Result = CP25PDU::Result;
+		if (result == Result::BAD_HEADER) {
+			LogMessage("P25, discarded RF PDU, header CRC16, distance %u, paths %u",
+				m_rfPDU.distance(), m_rfPDU.candidates());
+		} else if (result == Result::BAD_BLOCK || result == Result::BAD_SERIAL || result == Result::BAD_CRC) {
+			const char* reason = result == Result::BAD_BLOCK ? "block CRC9" :
+				(result == Result::BAD_SERIAL ? "serial number" : "packet CRC32");
+			LogMessage("P25, discarded RF PDU, %s, LLID %u, fmt $%02X, SAP $%02X, block %u/%u, distance %u, paths %u",
+				reason, m_rfPDU.llid(), m_rfPDU.format(), m_rfPDU.sap(), m_rfPDU.blockIndex(), m_rfPDU.blocks(), m_rfPDU.distance(), m_rfPDU.candidates());
+		} else if (result == Result::UNSUPPORTED) {
+			LogMessage("P25, discarded RF PDU, unsupported fmt $%02X, LLID %u, blocks %u, field $%02X, MFID $%02X",
+				m_rfPDU.format(), m_rfPDU.llid(), m_rfPDU.blocks(), m_rfPDU.header()[1U], m_rfPDU.mfid());
+		} else {
+			LogMessage("P25, discarded RF PDU, invalid length");
+		}
+		resetPDU();
+		return false;
+	}
+
+	const bool connect = m_rfPDU.isConnect();
+	if (m_rfPDU.recovered())
+		LogMessage("P25, RF PDU recovered %u blocks, LLID %u, packet CRC32 OK", m_rfPDU.recovered(), m_rfPDU.llid());
+	if (m_rfPDU.format() == 3U) {
+		const unsigned int rsp = m_rfPDU.header()[1U];
+		LogMessage("P25, RF PDU response, LLID %u, class %u, type %u, status %u, MFID $%02X, flags $%02X/$%02X",
+			m_rfPDU.llid(), rsp >> 6, (rsp >> 3) & 7U, rsp & 7U, m_rfPDU.mfid(), m_rfPDU.header()[0U], m_rfPDU.header()[6U]);
+	} else {
+		LogMessage("P25, RF PDU %s, LLID %u, fmt $%02X, SAP $%02X, %u blocks, %u bytes",
+			connect ? "CONNECT" : (m_rfPDU.isDisconnect() ? "DISCONNECT" : "validated"), m_rfPDU.llid(),
+			m_rfPDU.format(), m_rfPDU.sap(), m_rfPDU.blocks(), m_rfPDU.size());
+	}
+	nlohmann::json json;
+	json["timestamp"] = CUtils::createTimestamp();
+	json["action"] = connect ? "connect_request" : "received";
+	json["llid"] = m_rfPDU.llid();
+	json["format"] = m_rfPDU.format();
+	json["blocks"] = m_rfPDU.blocks();
+	json["bytes"] = m_rfPDU.size();
+	if (m_rfPDU.format() != 0x03U)
+		json["sap"] = m_rfPDU.sap();
+	if (m_rfPDU.format() == 0x16U)
+		json["ns"] = m_rfPDU.sequence();
+	WriteJSON("P25_PDU", json);
+	handleFNE();
+	resetPDU();
+	return true;
+}
+
+void CP25Control::configureFNE(const std::string& ids, bool tmsProbe, bool ars, bool echo, bool route, bool singlePDU)
+{
+	m_fne.setSinglePDU(singlePDU);
+	if (!m_fne.configure(ids, tmsProbe, ars, echo, route))
+		LogError("P25, invalid FNEIds, registration disabled");
+}
+
+bool CP25Control::allowFNE(unsigned int id) const
+{
+	return !g_listenOnly && m_duplex && !m_remoteGateway && (!m_selfOnly || isAllowed(id));
+}
+
+void CP25Control::handleFNE()
+{
+	const unsigned int id = m_rfPDU.llid();
+	if (!allowFNE(id))
+		return;
+	if (m_fne.external() && m_rfPDU.isConnect() && (!m_lookup || !m_lookup->exists(id))) {
+		LogMessage("P25, FNE unknown Radio ID %u, registration ignored",id);
+		return;
+	}
+	const bool idle = m_netState == RPT_NET_STATE::IDLE && m_queue.isEmpty() &&
+		!(m_rfTimeout.isRunning() && m_rfTimeout.hasExpired());
+	CP25FNE::Reply reply;
+	using Event = CP25FNE::Event;
+	const Event event = m_fne.process(m_rfPDU, m_nid, idle, reply);
+	reportFNE(id, event, reply);
+}
+
+void CP25Control::reportFNE(unsigned int id, CP25FNE::Event event, const CP25FNE::Reply& reply)
+{
+	using Event = CP25FNE::Event;
+	if (event == Event::NONE)
+		return;
+	if (reply.length != 0U) {
+		// Reserve the whole burst before queuing any of it. Continuations
+		// carry raw bits without a new sync, NID or terminator.
+		constexpr unsigned int maxFrame = P25_LDU_FRAME_LENGTH_BYTES;
+		const unsigned int frames = (reply.length + maxFrame - 1U) / maxFrame;
+		if (reply.length > sizeof(reply.air) || m_queue.freeSpace() < reply.length + 3U * frames) {
+			LogError("P25, insufficient queue space for FNE burst");
+			return;
+		}
+		unsigned char frame[P25_LDU_FRAME_LENGTH_BYTES + 2U] = { TAG_DATA, 0U };
+		for (unsigned int offset = 0U; offset < reply.length; ) {
+			const unsigned int left = reply.length - offset;
+			unsigned int size = left > maxFrame ? maxFrame : left;
+			// MMDVM_HS needs at least one TDU worth of data in every write.
+			if (left > size && left - size < P25_TERM_FRAME_LENGTH_BYTES)
+				size = left - P25_TERM_FRAME_LENGTH_BYTES;
+			::memcpy(frame + 2U, reply.air + offset, size);
+			writeQueueRF(frame, size + 2U);
+			offset += size;
+		}
+		if (frames > 1U)
+			LogMessage("P25, FNE single PDU, %u modem frames, %u air bytes, LLID %u", frames, reply.length, id);
+	}
+	const char* action = nullptr;
+	switch (event) {
+	case Event::OFFER:      action = "ack_accept_queued"; break;
+	case Event::REGISTERED: action = "registered"; break;
+	case Event::DISCONNECT: action = reply.length ? "disconnect_ack_queued" : "disconnected"; break;
+	case Event::REJECTED:   action = "accept_rejected"; break;
+	case Event::CONFLICT:   action = "ip_conflict"; break;
+	case Event::UDP_SENT:   action = "tms_probe_queued"; break;
+	case Event::UDP_ACK:    action = "udp_link_ack"; break;
+	case Event::UDP_NACK:   action = "udp_link_nack"; break;
+	case Event::UDP_RX:     action = "udp_received"; break;
+	case Event::UDP_BAD:    action = "invalid_udp"; break;
+	case Event::UDP_WRONG_ADDRESS: action = "udp_address_mismatch"; break;
+	case Event::TMS_ACK:    action = "tms_service_ack"; break;
+	case Event::TMS_REPEAT: action = "tms_repeat"; break;
+	case Event::ARS_SENT:   action = "ars_ack_success_queued"; break;
+	case Event::ARS_ACK:    action = "ars_link_ack"; break;
+	case Event::ARS_NACK:   action = "ars_link_nack"; break;
+	case Event::ARS_INVALID: action = "ars_invalid"; break;
+	case Event::TEXT_SENT: action = "tms_text_queued"; break;
+	case Event::TEXT_ACK: action = "tms_text_ack"; break;
+	case Event::TEXT_RX: action = "tms_text_received"; break;
+	case Event::TEXT_REPEAT: action = "tms_text_repeat"; break;
+	case Event::TEXT_INVALID: action = "tms_text_invalid"; break;
+	case Event::TEXT_ROUTED: action = "tms_route_queued"; break;
+	case Event::FRAGMENT_ACK: action = "tms_fragment_ack_queued"; break;
+	case Event::GATEWAY_TX: action = "gateway_tx"; break;
+	case Event::GATEWAY_RX: action = "gateway_rx"; break;
+	case Event::SELECTIVE_RETRY: action = "selective_retry_queued"; break;
+	case Event::REQUEST_RETRY: action = "inbound_retry_requested"; break;
+	default: return;
+	}
+	LogMessage("P25, FNE %s, LLID %u, N(S) %u", action, id, reply.ns);
+	nlohmann::json json;
+	json["timestamp"] = CUtils::createTimestamp();
+	json["action"] = action;
+	json["llid"] = id;
+	json["ns"] = reply.ns;
+	if (event == Event::SELECTIVE_RETRY || event == Event::REQUEST_RETRY) {
+		LogMessage("P25, FNE %s %u, block mask $%08X, LLID %u",
+			event == Event::REQUEST_RETRY ? "inbound request" : "selective retry", reply.attempt, unsigned(reply.retryMask), id);
+		json["attempt"] = reply.attempt;
+		json["retryMask"] = reply.retryMask;
+	}
+	if (reply.fragment || !reply.last) {
+		LogMessage("P25, FNE TMS FSN %u, last %u, retry %u, LLID %u", reply.fragment, unsigned(reply.last), unsigned(reply.retry), id);
+		json["retry"] = reply.retry;
+		json["fsn"] = reply.fragment;
+		json["last"] = reply.last;
+	}
+	if (event == Event::TEXT_ROUTED)
+		json["target"] = reply.target;
+	if (event == Event::TEXT_SENT || event == Event::TEXT_ACK || event == Event::TEXT_REPEAT ||
+		event == Event::TEXT_RX || event == Event::TEXT_ROUTED) {
+		LogMessage("P25, FNE TMS message ID %u, %u UTF-16 units, LLID %u", reply.messageID, reply.units, id);
+		json["messageID"] = reply.messageID;
+		json["units"] = reply.units;
+	}
+	if (reply.udp.payload) {
+		LogMessage("P25, FNE UDP %u -> %u, %u bytes, LLID %u",
+			unsigned(reply.udp.sport), unsigned(reply.udp.dport), reply.udp.size, id);
+		json["sport"] = reply.udp.sport;
+		json["dport"] = reply.udp.dport;
+		json["bytes"] = reply.udp.size;
+		if (reply.arsStatus || event == Event::UDP_WRONG_ADDRESS) {
+			const auto& udp = reply.udp;
+			LogMessage("P25, FNE RF-IP src=%08X session=%08X dst=%08X server=%08X srcMismatch=%u dstMismatch=%u same=%u ars=%s",
+				unsigned(udp.src), unsigned(reply.expectedIP), unsigned(udp.dst), unsigned(CP25FNE::SERVER),
+				unsigned(udp.src != reply.expectedIP), unsigned(udp.dst != CP25FNE::SERVER),
+				unsigned(udp.src == udp.dst), reply.arsStatus ? reply.arsStatus : "off");
+			json["sourceMismatch"] = udp.src != reply.expectedIP;
+			json["destinationMismatch"] = udp.dst != CP25FNE::SERVER;
+			json["sameAddress"] = udp.src == udp.dst;
+			if (reply.arsStatus)
+				json["ars"] = reply.arsStatus;
+		}
+	}
+	WriteJSON("P25_FNE", json);
 }
 
 unsigned int CP25Control::readModem(unsigned char* data)
@@ -825,16 +938,55 @@ void CP25Control::writeNetwork()
 	}
 }
 
+void CP25Control::enableDataGateway(unsigned int port)
+{
+	m_dataLink.configure(port,m_id);
+	m_fne.attach(&m_dataLink);
+}
+
 void CP25Control::clock(unsigned int ms)
 {
+	m_fne.clock(ms);
+	if (m_dataLink.clock(ms))
+		m_fne.snapshot();
+	CP25DataNetwork::Frame packet;
+	for (unsigned int i=0U; i<8U && m_dataLink.read(packet); ++i) {
+		if (packet.op==CP25DataNetwork::PING)
+			m_dataLink.write(CP25DataNetwork::PONG);
+		if (packet.op == CP25DataNetwork::RESTORE && allowFNE(packet.id) &&
+			m_lookup && m_lookup->exists(packet.id) && m_fne.restore(packet))
+			LogMessage("P25, FNE checking previous registration, LLID %u", packet.id);
+		if (packet.op == CP25DataNetwork::FINISH && m_fne.finish(packet))
+			LogMessage("P25, FNE application receipt before link ACK, LLID %u, request %u", packet.id, packet.request);
+		if (packet.op!=CP25DataNetwork::TX) continue;
+		const bool idle=m_enabled && allowFNE(packet.id) && !isBusy() && m_queue.isEmpty() &&
+			!(m_rfTimeout.isRunning() && m_rfTimeout.hasExpired());
+		CP25FNE::Reply reply;
+		auto event=m_fne.transmit(packet,m_nid,idle,reply);
+		reportFNE(packet.id,event,reply);
+	}
 	if (m_network != nullptr)
 		writeNetwork();
 
 	if (!m_enabled)
 	  return;
 
+	if (m_rfPDU.active()) {
+		m_pduTimer.clock(ms);
+		if (m_pduTimer.hasExpired()) {
+			LogMessage("P25, incomplete RF PDU timed out");
+			resetPDU();
+		}
+	}
 	m_rfTimeout.clock(ms);
 	m_netTimeout.clock(ms);
+	const unsigned int probe = m_fne.dueProbe();
+	if (probe && !isBusy() && m_queue.isEmpty() && allowFNE(probe) &&
+		!(m_rfTimeout.isRunning() && m_rfTimeout.hasExpired())) {
+		CP25FNE::Reply reply;
+		const auto event = m_fne.probe(probe, m_nid, reply);
+		reportFNE(probe, event, reply);
+	}
 
 	if (m_netState == RPT_NET_STATE::AUDIO) {
 		m_networkWatchdog.clock(ms);
@@ -1158,7 +1310,10 @@ void CP25Control::checkEmbeddedGPS(const unsigned char* frame)
 
 	unsigned int srcId = m_rfData.getSrcId();
 
-	m_aprs->write(srcId, m_lookup->find(srcId), latitude, longitude, expired);
+	if (m_dataLink.connected() && allowFNE(srcId))
+		m_dataLink.write(CP25DataNetwork::POSITION,srcId,0U,0U,0U,expired,rs+3U,6U);
+	if (m_aprs)
+		m_aprs->write(srcId, m_lookup->find(srcId), latitude, longitude, expired);
 }
 
 void CP25Control::setSoftId(const std::string& text)
@@ -1385,9 +1540,10 @@ void CP25Control::enable(bool enabled)
 {
 	if (!enabled && m_enabled) {
 		m_queue.clear();
+		m_fne.reset();
 
 		// Reset the RF section
-		m_rfState = RPT_RF_STATE::LISTENING;
+		resetPDU();
 		m_rfTimeout.stop();
 		m_rfData.reset();
 

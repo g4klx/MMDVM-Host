@@ -799,6 +799,10 @@ int CMMDVMHost::run()
 		if (p25WhiteList.size() > 0U)
 			LogInfo("    White List: %u", (unsigned int)p25WhiteList.size());
 		m_p25->setWhiteList(p25WhiteList);
+		m_p25->configureFNE(m_conf.getP25FNEIds(), m_conf.getP25FNETMSProbe(), m_conf.getP25FNEARS(),
+			m_conf.getP25FNETMSEcho(), m_conf.getP25FNETMSRoute(), m_conf.getP25FNETMSSinglePDU());
+		if (m_conf.getP25DataEnabled())
+			m_p25->enableDataGateway(m_conf.getP25DataPort());
 	}
 #endif
 

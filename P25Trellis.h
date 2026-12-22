@@ -29,6 +29,14 @@ public:
 	bool decode12(const unsigned char* data, unsigned char* payload);
 	void encode12(const unsigned char* payload, unsigned char* data);
 
+	// Each row holds one minimum-distance packet candidate, with a 0 tail state.
+	static constexpr unsigned int MAX_PATHS = 16U;
+	using Candidates = unsigned char[MAX_PATHS][18U];
+	unsigned int decodePDU(const unsigned char* data, bool rate34, Candidates& out, unsigned int& distance) const;
+	static constexpr unsigned int MAX_ALTERNATES = 128U;
+	using Alternatives = unsigned char[MAX_ALTERNATES][18U];
+	unsigned int alternatives34(const unsigned char* data, unsigned int distance, Alternatives& out) const;
+
 private:
 	void deinterleave(const unsigned char* in, signed char* dibits) const;
 	void interleave(const signed char* dibits, unsigned char* out) const;

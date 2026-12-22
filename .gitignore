@@ -19,3 +19,4 @@ Images
 .vscode
 *.ambe
 GitVersion.h
+tests/P25PDUTest

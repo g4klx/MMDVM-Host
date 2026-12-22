@@ -167,6 +167,21 @@
     <ClInclude Include="P25NID.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="P25TMS.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="P25UDP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="P25DataNetwork.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="P25FNE.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="P25PDU.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="P25APRSWriter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -428,6 +443,21 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="P25NID.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25TMS.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25UDP.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25DataNetwork.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25FNE.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="P25PDU.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="P25APRSWriter.cpp">

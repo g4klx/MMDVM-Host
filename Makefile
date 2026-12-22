@@ -12,6 +12,11 @@ DEPS = $(SRCS:.cpp=.d)
 
 all:	MMDVM-Host
 
+.PHONY: test-p25-pdu
+test-p25-pdu: GitVersion.h $(filter-out MMDVM-Host.o RemoteControl.o,$(OBJS))
+	$(CXX) $(CFLAGS) -UNDEBUG -I. tests/P25PDUTest.cpp $(filter %.o,$^) $(LDFLAGS) $(LIBS) -o tests/P25PDUTest
+	./tests/P25PDUTest < tests/P25PDUVectors.bin
+
 MMDVM-Host:	GitVersion.h $(OBJS) 
 		$(CXX) $(OBJS) $(LDFLAGS) $(LIBS) -o MMDVM-Host
 
@@ -46,7 +51,7 @@ uninstall-service:
 		@rm -f /lib/systemd/system/mmdvmhost.service || true
 
 clean:
-		$(RM) MMDVM-Host *.o *.d *.bak *~ GitVersion.h
+		$(RM) MMDVM-Host *.o *.d *.bak *~ GitVersion.h tests/P25PDUTest tests/P25PDUTest.d
 
 # Export the current git version if the index file exists, else 000...
 GitVersion.h:

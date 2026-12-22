@@ -18,6 +18,7 @@
 
 #include <cstdio>
 #include <cassert>
+#include <cstdlib>
 
 const unsigned int INTERLEAVE_TABLE[] = {
 	0U, 1U, 8U,   9U, 16U, 17U, 24U, 25U, 32U, 33U, 40U, 41U, 48U, 49U, 56U, 57U, 64U, 65U, 72U, 73U, 80U, 81U, 88U, 89U, 96U, 97U,
@@ -52,6 +53,125 @@ CP25Trellis::CP25Trellis()
 
 CP25Trellis::~CP25Trellis()
 {
+}
+
+unsigned int CP25Trellis::decodePDU(const unsigned char* data, bool rate34, Candidates& out, unsigned int& distance) const
+{
+	// Minimise distance in C4FM symbol levels. Keep a bit mask of tied
+	// predecessors per state so a block CRC can resolve ambiguous symbols.
+	signed char rx[98U];
+	deinterleave(data, rx);
+	unsigned char points[49U] = {};
+	for (unsigned int i = 0U; i < 16U; ++i)
+		points[i] = i;
+	signed char reference[98U];
+	pointsToDibits(points, reference);
+	const unsigned int states = rate34 ? 8U : 4U;
+	const unsigned char* table = rate34 ? ENCODE_TABLE_34 : ENCODE_TABLE_12;
+	unsigned int cost[2U][8U] = {};
+	unsigned char paths[50U][8U] = {};
+	unsigned char parents[49U][8U] = {};
+	paths[0U][0U] = 1U;
+	for (unsigned int t = 0U; t < 49U; ++t) {
+		unsigned int branch[16U];
+		for (unsigned int p = 0U; p < 16U; ++p)
+			branch[p] = (std::abs(rx[2U*t] - reference[2U*p]) + std::abs(rx[2U*t+1U] - reference[2U*p+1U])) / 2;
+		for (unsigned int next = 0U; next < states; ++next) {
+			unsigned int best = 1000U; // maximum distance is 49 * 6
+			unsigned int count = 0U;
+			for (unsigned int prev = 0U; prev < states; ++prev) {
+				if (paths[t][prev] == 0U)
+					continue;
+				const unsigned int d = cost[t % 2U][prev] + branch[table[states * prev + next]];
+				if (d < best) {
+					best = d;
+					count = 0U;
+					parents[t][next] = 0U;
+				}
+				if (d == best) {
+					parents[t][next] |= 1U << prev;
+					count += paths[t][prev];
+				}
+			}
+			cost[(t + 1U) % 2U][next] = best;
+			paths[t + 1U][next] = count > MAX_PATHS ? MAX_PATHS : count;
+		}
+	}
+
+	distance = cost[1U][0U];
+	for (unsigned int n = 0U; n < paths[49U][0U]; ++n) {
+		unsigned int rank = n, state = 0U;
+		unsigned char symbols[49U] = {};
+		for (int t = 48; t >= 0; --t) {
+			symbols[t] = state;
+			for (unsigned int prev = 0U; prev < states; ++prev) {
+				if ((parents[t][state] & (1U << prev)) == 0U)
+					continue;
+				if (rank < paths[t][prev]) {
+					state = prev;
+					break;
+				}
+				rank -= paths[t][prev];
+			}
+		}
+		if (rate34)
+			tribitsToBits(symbols, out[n]);
+		else
+			dibitsToBits(symbols, out[n]);
+	}
+	return paths[49U][0U];
+}
+
+// For noisy confirmed blocks only. Compute minimum suffix costs, then
+// enumerate complete paths in increasing distance with a fixed work cap.
+unsigned int CP25Trellis::alternatives34(const unsigned char* data, unsigned int distance, Alternatives& out) const
+{
+	if (!distance || distance > 8U)
+		return 0U;
+	signed char rx[98U], reference[98U];
+	deinterleave(data, rx);
+	unsigned char points[49U] = {};
+	for (unsigned int i = 0U; i < 16U; ++i)
+		points[i] = i;
+	pointsToDibits(points, reference);
+	unsigned char metric[49U][16U];
+	unsigned int suffix[50U][8U] = {};
+	for (unsigned int state = 1U; state < 8U; ++state)
+		suffix[49U][state] = 1000U; // only the zero tail is valid
+	for (int t = 48; t >= 0; --t) {
+		for (unsigned int p = 0U; p < 16U; ++p)
+			metric[t][p] = (std::abs(rx[2*t] - reference[2*p]) + std::abs(rx[2*t+1] - reference[2*p+1])) / 2;
+		for (unsigned int state = 0U; state < 8U; ++state) {
+			unsigned int best = 1000U;
+			for (unsigned int next = 0U; next < 8U; ++next) {
+				const unsigned int cost = metric[t][ENCODE_TABLE_34[state*8U + next]] + suffix[t+1][next];
+				if (cost < best)
+					best = cost;
+			}
+			suffix[t][state] = best;
+		}
+	}
+	unsigned int count = 0U, visits = 0U;
+	unsigned char symbols[49U];
+	auto visit = [&](auto&& self, unsigned int t, unsigned int state, unsigned int remaining) -> void {
+		if (t == 49U) {
+			if (!remaining)
+				tribitsToBits(symbols, out[count++]);
+			return;
+		}
+		for (unsigned int next = 0U; next < 8U; ++next) {
+			if (count >= MAX_ALTERNATES || ++visits > 100000U)
+				return;
+			const unsigned int cost = metric[t][ENCODE_TABLE_34[state*8U + next]];
+			if (cost + suffix[t+1U][next] <= remaining) {
+				symbols[t] = next;
+				self(self, t + 1U, next, remaining - cost);
+			}
+		}
+	};
+	for (unsigned int extra = 1U; extra <= 3U; ++extra)
+		visit(visit, 0U, 0U, distance + extra);
+	return count;
 }
 
 bool CP25Trellis::decode34(const unsigned char* data, unsigned char* payload)

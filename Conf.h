@@ -194,6 +194,14 @@ public:
 	unsigned int getP25NAC() const;
 	bool         getP25SelfOnly() const;
 	std::vector<unsigned int> getP25WhiteList() const;
+	std::string  getP25FNEIds() const { return m_p25FNEIds; }
+	bool getP25DataEnabled() const { return m_p25DataEnabled; }
+	unsigned int getP25DataPort() const { return m_p25DataPort; }
+	bool         getP25FNETMSProbe() const { return m_p25FNETMSProbe; }
+	bool         getP25FNEARS() const { return m_p25FNEARS; }
+	bool         getP25FNETMSEcho() const { return m_p25FNETMSEcho; }
+	bool         getP25FNETMSRoute() const { return m_p25FNETMSRoute; }
+	bool         getP25FNETMSSinglePDU() const { return m_p25FNETMSSinglePDU; }
 	bool         getP25OverrideUID() const;
 	bool         getP25RemoteGateway() const;
 	bool         getP25SoftId() const;
@@ -508,6 +516,14 @@ private:
 	unsigned int m_p25NAC;
 	bool         m_p25SelfOnly;
 	std::vector<unsigned int> m_p25WhiteList;
+	std::string  m_p25FNEIds;
+	bool         m_p25FNETMSProbe = false;
+	bool         m_p25DataEnabled = false;
+	unsigned int m_p25DataPort = 42030U;
+	bool         m_p25FNEARS = false;
+	bool         m_p25FNETMSEcho = false;
+	bool         m_p25FNETMSRoute = false;
+	bool         m_p25FNETMSSinglePDU = false;
 	bool         m_p25OverrideUID;
 	bool         m_p25RemoteGateway;
 	bool         m_p25SoftId;

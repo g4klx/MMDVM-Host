@@ -30,6 +30,8 @@
 #include "P25Data.h"
 #include "P25APRSWriter.h"
 #include "P25NID.h"
+#include "P25PDU.h"
+#include "P25FNE.h"
 #include "Modem.h"
 #include "Timer.h"
 
@@ -53,10 +55,13 @@ public:
 	unsigned int readModem(unsigned char* data);
 
 	void clock(unsigned int ms);
+	void enableDataGateway(unsigned int port);
 
 	bool isBusy() const;
 
 	void enable(bool enabled);
+	void configureFNE(const std::string& ids, bool tmsProbe = false, bool ars = false, bool echo = false,
+		bool route = false, bool singlePDU = false);
 
 private:
 	unsigned int               m_nac;
@@ -82,7 +87,6 @@ private:
 	// unsigned int            m_rfUndecodableLC;
 	unsigned int               m_netFrames;
 	unsigned int               m_netLost;
-	unsigned int               m_rfDataFrames;
 	CP25NID                    m_nid;
 	unsigned char              m_lastDUID;
 	CP25Audio                  m_audio;
@@ -100,9 +104,13 @@ private:
 	unsigned char*             m_netLDU2;
 	unsigned char*             m_lastIMBE;
 	unsigned char*             m_rfLDU;
-	unsigned char*             m_rfPDU;
-	unsigned int               m_rfPDUCount;
-	unsigned int               m_rfPDUBits;
+	CP25PDU                    m_rfPDU;
+	CTimer                     m_pduTimer;
+	CP25FNE                    m_fne;
+	CP25DataNetwork            m_dataLink;
+	void handleFNE();
+	bool allowFNE(unsigned int id) const;
+	void reportFNE(unsigned int id, CP25FNE::Event event, const CP25FNE::Reply& reply);
 	CRSSIInterpolator*         m_rssiMapper;
 	int                        m_rssi;
 	int                        m_maxRSSI;
@@ -133,6 +141,8 @@ private:
 
 	void checkEmbeddedGPS(const unsigned char* frame);
 
+	bool receivePDU(const unsigned char* data, unsigned int length);
+	void resetPDU();
 	void createRFHeader();
 
 	void createNetHeader();
