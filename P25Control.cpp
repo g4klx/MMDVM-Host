@@ -1128,9 +1128,9 @@ void CP25Control::createNetHeader()
 // Motorola radios with "Send Location to Peer" enabled alternate the group
 // link control word with an embedded GPS word across the LDU1s of a voice
 // transmission: opcode 0x06, MFID 0x90, then a flags byte whose LSB marks the
-// position as stale, a sign bit and 23 bits of latitude in units of
-// 90/0x7FFFFF degrees, and a sign bit and 23 bits of longitude in units of
-// 180/0x7FFFFF degrees. Decode it and pass the position on for APRS.
+// position as stale, then 24 bits each for latitude and longitude.
+// The high bit contributes -90 or -180 degrees respectively. The lower
+// 23 bits give the offset from that base, or from zero if the high bit is clear.
 void CP25Control::checkEmbeddedGPS(const unsigned char* frame)
 {
 	unsigned char rs[9U];
@@ -1152,9 +1152,9 @@ void CP25Control::checkEmbeddedGPS(const unsigned char* frame)
 	float longitude = float(lonRaw) * 180.0F / 8388607.0F;
 
 	if (latSign)
-		latitude = -latitude;
+		latitude -= 90.0F;
 	if (lonSign)
-		longitude = -longitude;
+		longitude -= 180.0F;
 
 	unsigned int srcId = m_rfData.getSrcId();
 
