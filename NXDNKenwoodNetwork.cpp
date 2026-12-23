@@ -1,5 +1,5 @@
 /*
- *   Copyright (C) 2009-2014,2016,2018,2020,2023,2025 by Jonathan Naylor G4KLX
+ *   Copyright (C) 2009-2014,2016,2018,2020,2023,2025.2026 by Jonathan Naylor G4KLX
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -778,7 +778,7 @@ unsigned int CNXDNKenwoodNetwork::readRTP(unsigned char* data)
 	sockaddr_storage address;
 	unsigned int addrLen;
 	int length = m_rtpSocket.read(buffer, BUFFER_LENGTH, address, addrLen);
-	if (length <= 0)
+	if (length < 12)
 		return 0U;
 
 	if (!CUDPSocket::match(m_rtpAddr, address, IPMATCHTYPE::ADDRESS_ONLY)) {
@@ -806,7 +806,7 @@ unsigned int CNXDNKenwoodNetwork::readRTCP(unsigned char* data)
 	sockaddr_storage address;
 	unsigned int addrlen;
 	int length = m_rtcpSocket.read(buffer, BUFFER_LENGTH, address, addrlen);
-	if (length <= 0)
+	if (length < 12)
 		return 0U;
 
 	if (!CUDPSocket::match(m_rtpAddr, address, IPMATCHTYPE::ADDRESS_ONLY)) {

@@ -78,11 +78,15 @@ void CP25APRSWriter::write(unsigned int id, const std::string& callsign, float l
 	float lonMin = (lon - float(lonDeg)) * 60.0F;
 
 	char output[300U];
-	::snprintf(output, sizeof(output), "%s-%u>APMMDV,P25*,qAR,%s:!%02u%05.2f%c%c%03u%05.2f%c%c%s%s\r\n",
+	int n = ::snprintf(output, sizeof(output), "%s-%u>APDPRS,P25*,qAR,%s:!%02u%05.2f%c%c%03u%05.2f%c%c%s%s\r\n",
 		callsign.c_str(), m_suffix, m_gateCallsign.c_str(),
 		latDeg, latMin, latitude  < 0.0F ? 'S' : 'N', m_symbol.at(0U),
 		lonDeg, lonMin, longitude < 0.0F ? 'W' : 'E', m_symbol.at(1U),
 		m_comment.c_str(), expired ? " (last known)" : "");
+
+	// Out-of-range values do not fit: report nothing rather than a truncated line
+	if ((n < 0) || (n >= int(sizeof(output))))
+		return;
 
 	m_mqtt->publish("aprs-gateway/aprs", output);
 
