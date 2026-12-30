@@ -19,6 +19,6 @@
 #if !defined(VERSION_H)
 #define	VERSION_H
 
-const char* VERSION = "20261028";
+const char* VERSION = "20261230";
 
 #endif
