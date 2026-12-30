@@ -786,6 +786,11 @@ int CMMDVMHost::run()
 		LogInfo("    Mode Hang: %us", m_ysfRFModeHang);
 
 		m_ysf = new CYSFControl(m_callsign, selfOnly, m_ysfNetwork, m_timeout, m_duplex, lowDeviation, remoteGateway, rssi);
+
+		std::vector<std::string> ysfWhiteList = m_conf.getFusionWhiteList();
+		if (ysfWhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)ysfWhiteList.size());
+		m_ysf->setWhiteList(ysfWhiteList);
 	}
 #endif
 
@@ -807,10 +812,22 @@ int CMMDVMHost::run()
 		LogInfo("    Self Only: %s", selfOnly ? "yes" : "no");
 		LogInfo("    Remote Gateway: %s", remoteGateway ? "yes" : "no");
 		LogInfo("    Soft ID: %s", softId ? "yes" : "no");
+		LogInfo("    APRS: %s", m_conf.getP25APRSEnabled() ? "yes" : "no");
 		LogInfo("    TX Hang: %us", txHang);
 		LogInfo("    Mode Hang: %us", m_p25RFModeHang);
 
-		m_p25 = new CP25Control(nac, id, selfOnly, uidOverride, m_p25Network, m_timeout, m_duplex, m_dmrLookup, remoteGateway, softId, rssi);
+		// Gates positions received in the Motorola embedded GPS link control
+		// to APRSGateway. Owned by CP25Control once passed in.
+		CP25APRSWriter* aprs = nullptr;
+		if (m_conf.getP25APRSEnabled())
+			aprs = new CP25APRSWriter(m_conf.getCallsign(), m_conf.getP25APRSSuffix(), m_conf.getP25APRSSymbol(), m_conf.getP25APRSComment(), m_conf.getP25APRSInterval(), m_conf.getP25APRSExpired());
+
+		m_p25 = new CP25Control(nac, id, selfOnly, uidOverride, m_p25Network, m_timeout, m_duplex, m_dmrLookup, remoteGateway, softId, aprs, rssi);
+
+		std::vector<unsigned int> p25WhiteList = m_conf.getP25WhiteList();
+		if (p25WhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)p25WhiteList.size());
+		m_p25->setWhiteList(p25WhiteList);
 	}
 #endif
 
@@ -845,6 +862,11 @@ int CMMDVMHost::run()
 		unsigned int jitter = m_conf.getNXDNNetworkJitter();
 
 		m_nxdn = new CNXDNControl(ran, id, selfOnly, m_nxdnNetwork, m_timeout, m_duplex, remoteGateway, jitter, m_nxdnLookup, rssi);
+
+		std::vector<unsigned int> nxdnWhiteList = m_conf.getNXDNWhiteList();
+		if (nxdnWhiteList.size() > 0U)
+			LogInfo("    White List: %u", (unsigned int)nxdnWhiteList.size());
+		m_nxdn->setWhiteList(nxdnWhiteList);
 	}
 #endif
 

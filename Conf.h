@@ -185,6 +185,7 @@ public:
 	bool          getFusionLowDeviation() const;
 	bool          getFusionRemoteGateway() const;
 	bool          getFusionSelfOnly() const;
+	std::vector<std::string> getFusionWhiteList() const;
 	unsigned int  getFusionTXHang() const;
 	unsigned int  getFusionModeHang() const;
 #endif
@@ -195,9 +196,16 @@ public:
 	unsigned int getP25Id() const;
 	unsigned int getP25NAC() const;
 	bool         getP25SelfOnly() const;
+	std::vector<unsigned int> getP25WhiteList() const;
 	bool         getP25OverrideUID() const;
 	bool         getP25RemoteGateway() const;
 	bool         getP25SoftId() const;
+	bool         getP25APRSEnabled() const;
+	unsigned int getP25APRSSuffix() const;
+	std::string  getP25APRSSymbol() const;
+	std::string  getP25APRSComment() const;
+	unsigned int getP25APRSInterval() const;
+	bool         getP25APRSExpired() const;
 	unsigned int getP25TXHang() const;
 	unsigned int getP25ModeHang() const;
 #endif
@@ -208,6 +216,7 @@ public:
 	unsigned int getNXDNId() const;
 	unsigned int getNXDNRAN() const;
 	bool         getNXDNSelfOnly() const;
+	std::vector<unsigned int> getNXDNWhiteList() const;
 	bool         getNXDNRemoteGateway() const;
 	unsigned int getNXDNTXHang() const;
 	unsigned int getNXDNModeHang() const;
@@ -512,6 +521,7 @@ private:
 	bool          m_fusionLowDeviation;
 	bool          m_fusionRemoteGateway;
 	bool          m_fusionSelfOnly;
+	std::vector<std::string> m_fusionWhiteList;
 	unsigned int  m_fusionTXHang;
 #endif
 	unsigned int  m_fusionModeHang;
@@ -523,9 +533,16 @@ private:
 #if defined(USE_P25)
 	unsigned int m_p25NAC;
 	bool         m_p25SelfOnly;
+	std::vector<unsigned int> m_p25WhiteList;
 	bool         m_p25OverrideUID;
 	bool         m_p25RemoteGateway;
 	bool         m_p25SoftId;
+	bool         m_p25APRSEnabled;
+	unsigned int m_p25APRSSuffix;
+	std::string  m_p25APRSSymbol;
+	std::string  m_p25APRSComment;
+	unsigned int m_p25APRSInterval;
+	bool         m_p25APRSExpired;
 	unsigned int m_p25TXHang;
 #endif
 	unsigned int m_p25ModeHang;
@@ -535,6 +552,7 @@ private:
 	unsigned int m_nxdnId;
 	unsigned int m_nxdnRAN;
 	bool         m_nxdnSelfOnly;
+	std::vector<unsigned int> m_nxdnWhiteList;
 	bool         m_nxdnRemoteGateway;
 	unsigned int m_nxdnTXHang;
 #endif

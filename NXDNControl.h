@@ -34,6 +34,7 @@
 #if defined(USE_NXDN)
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -41,6 +42,9 @@ class CNXDNControl {
 public:
 	CNXDNControl(unsigned int ran, unsigned int id, bool selfOnly, INXDNNetwork* network, unsigned int timeout, bool duplex, bool remoteGateway, unsigned int jitter, CNXDNLookup* lookup, CRSSIInterpolator* rssiMapper);
 	~CNXDNControl();
+
+	// IDs let in as well as the station's own while Self Only is on.
+	void setWhiteList(const std::vector<unsigned int>& whiteList);
 
 	bool writeModem(unsigned char* data, unsigned int len);
 
@@ -56,6 +60,9 @@ private:
 	unsigned int               m_ran;
 	unsigned int               m_id;
 	bool                       m_selfOnly;
+	std::vector<unsigned int>  m_whiteList;
+
+	bool isAllowed(unsigned short srcId) const;
 	INXDNNetwork*              m_network;
 	bool                       m_duplex;
 	bool                       m_remoteGateway;

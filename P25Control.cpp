@@ -28,6 +28,7 @@
 
 #if defined(USE_P25)
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -77,10 +78,11 @@ static unsigned char softIdMultiply(unsigned char a, unsigned char b)
 	return result;
 }
 
-CP25Control::CP25Control(unsigned int nac, unsigned int id, bool selfOnly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CRSSIInterpolator* rssiMapper) :
+CP25Control::CP25Control(unsigned int nac, unsigned int id, bool selfOnly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CP25APRSWriter* aprs, CRSSIInterpolator* rssiMapper) :
 m_nac(nac),
 m_id(id),
 m_selfOnly(selfOnly),
+m_whiteList(),
 m_uidOverride(uidOverride),
 m_remoteGateway(remoteGateway),
 m_network(network),
@@ -111,6 +113,7 @@ m_netLSD(),
 m_softIdEnabled(softId),
 m_softId(),
 m_softIdPtr(0U),
+m_aprs(aprs),
 m_netLDU1(nullptr),
 m_netLDU2(nullptr),
 m_lastIMBE(nullptr),
@@ -153,6 +156,8 @@ m_enabled(true)
 
 CP25Control::~CP25Control()
 {
+	delete m_aprs;
+
 	delete[] m_netLDU1;
 	delete[] m_netLDU2;
 	delete[] m_lastIMBE;
@@ -285,21 +290,8 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 
 			unsigned int srcId = m_rfData.getSrcId();
 
-			if (m_selfOnly) {
-				if (m_id > 99999999U) {		// Check that the Config DMR-ID is bigger than 8 digits
-					if (srcId != m_id / 100U)
-						return false;
-				}
-
-				else if (m_id > 9999999U) {	// Check that the Config DMR-ID is bigger than 7 digits
-					if (srcId != m_id / 10U)
-						return false;
-				}
-
-				else if (srcId != m_id) {	// All other cases
-					return false;
-				}
-			}
+			if (m_selfOnly && !isAllowed(srcId))
+				return false;
 
 			if (!m_uidOverride) {
 				bool found = m_lookup->exists(srcId);
@@ -344,6 +336,10 @@ bool CP25Control::writeModem(unsigned char* data, unsigned int len)
 				m_rfLastLDU1 = m_rfData;
 			}
 */
+			// Must look at the link control before encodeLDU1 below rewrites it
+			if (m_aprs != nullptr)
+				checkEmbeddedGPS(data + 2U);
+
 			// Regenerate Sync
 			CSync::addP25Sync(data + 2U);
 
@@ -1129,6 +1125,42 @@ void CP25Control::createNetHeader()
 	writeQueueNet(buffer, P25_HDR_FRAME_LENGTH_BYTES + 2U);
 }
 
+// Motorola radios with "Send Location to Peer" enabled alternate the group
+// link control word with an embedded GPS word across the LDU1s of a voice
+// transmission: opcode 0x06, MFID 0x90, then a flags byte whose LSB marks the
+// position as stale, then 24 bits each for latitude and longitude.
+// The high bit contributes -90 or -180 degrees respectively. The lower
+// 23 bits give the offset from that base, or from zero if the high bit is clear.
+void CP25Control::checkEmbeddedGPS(const unsigned char* frame)
+{
+	unsigned char rs[9U];
+	bool ret = m_rfData.decodeLDU1Raw(frame, rs);
+	if (!ret)
+		return;
+
+	if ((rs[0U] != 0x06U) || (rs[1U] != 0x90U))
+		return;
+
+	bool expired = (rs[2U] & 0x01U) == 0x01U;
+	bool latSign = (rs[3U] & 0x80U) == 0x80U;
+	bool lonSign = (rs[6U] & 0x80U) == 0x80U;
+
+	unsigned int latRaw = ((rs[3U] & 0x7FU) << 16) | (rs[4U] << 8) | rs[5U];
+	unsigned int lonRaw = ((rs[6U] & 0x7FU) << 16) | (rs[7U] << 8) | rs[8U];
+
+	float latitude  = float(latRaw) * 90.0F  / 8388607.0F;
+	float longitude = float(lonRaw) * 180.0F / 8388607.0F;
+
+	if (latSign)
+		latitude -= 90.0F;
+	if (lonSign)
+		longitude -= 180.0F;
+
+	unsigned int srcId = m_rfData.getSrcId();
+
+	m_aprs->write(srcId, m_lookup->find(srcId), latitude, longitude, expired);
+}
+
 void CP25Control::setSoftId(const std::string& text)
 {
 	m_softId[0U] = 0x02U;
@@ -1323,6 +1355,25 @@ void CP25Control::createNetTerminator()
 	m_networkWatchdog.stop();
 	m_netData.reset();
 	m_netState = RPT_NET_STATE::IDLE;
+}
+
+// With Self Only on: the station's own ID, or one on the white list.
+bool CP25Control::isAllowed(unsigned int srcId) const
+{
+	bool own;
+	if (m_id > 99999999U)			// Check that the Config DMR-ID is bigger than 8 digits
+		own = srcId == m_id / 100U;
+	else if (m_id > 9999999U)		// Check that the Config DMR-ID is bigger than 7 digits
+		own = srcId == m_id / 10U;
+	else
+		own = srcId == m_id;
+
+	return own || (std::find(m_whiteList.begin(), m_whiteList.end(), srcId) != m_whiteList.end());
+}
+
+void CP25Control::setWhiteList(const std::vector<unsigned int>& whiteList)
+{
+	m_whiteList = whiteList;
 }
 
 bool CP25Control::isBusy() const

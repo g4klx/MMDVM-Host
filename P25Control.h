@@ -28,6 +28,7 @@
 #include "P25Audio.h"
 #include "Defines.h"
 #include "P25Data.h"
+#include "P25APRSWriter.h"
 #include "P25NID.h"
 #include "Modem.h"
 #include "Timer.h"
@@ -35,13 +36,17 @@
 #if defined(USE_P25)
 
 #include <cstdio>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 class CP25Control {
 public:
-	CP25Control(unsigned int nac, unsigned int id, bool selfOly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CRSSIInterpolator* rssiMapper);
+	CP25Control(unsigned int nac, unsigned int id, bool selfOly, bool uidOverride, CP25Network* network, unsigned int timeout, bool duplex, CDMRLookup* lookup, bool remoteGateway, bool softId, CP25APRSWriter* aprs, CRSSIInterpolator* rssiMapper);
 	~CP25Control();
+
+	// IDs let in as well as the station's own while Self Only is on.
+	void setWhiteList(const std::vector<unsigned int>& whiteList);
 
 	bool writeModem(unsigned char* data, unsigned int len);
 
@@ -57,6 +62,9 @@ private:
 	unsigned int               m_nac;
 	unsigned int               m_id;
 	bool                       m_selfOnly;
+	std::vector<unsigned int>  m_whiteList;
+
+	bool isAllowed(unsigned int srcId) const;
 	bool                       m_uidOverride;
 	bool                       m_remoteGateway;
 	CP25Network*               m_network;
@@ -87,6 +95,7 @@ private:
 	bool                       m_softIdEnabled;
 	unsigned char              m_softId[12U];
 	unsigned int               m_softIdPtr;
+	CP25APRSWriter*            m_aprs;
 	unsigned char*             m_netLDU1;
 	unsigned char*             m_netLDU2;
 	unsigned char*             m_lastIMBE;
@@ -121,6 +130,8 @@ private:
 
 	void setSoftId(const std::string& text);
 	void addSoftId();
+
+	void checkEmbeddedGPS(const unsigned char* frame);
 
 	void createRFHeader();
 

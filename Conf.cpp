@@ -212,6 +212,7 @@ m_fusionEnabled(false),
 m_fusionLowDeviation(false),
 m_fusionRemoteGateway(false),
 m_fusionSelfOnly(false),
+m_fusionWhiteList(),
 m_fusionTXHang(4U),
 #endif
 m_fusionModeHang(10U),
@@ -222,9 +223,16 @@ m_p25Id(0U),
 #if defined(USE_P25)
 m_p25NAC(0x293U),
 m_p25SelfOnly(false),
+m_p25WhiteList(),
 m_p25OverrideUID(false),
 m_p25RemoteGateway(false),
 m_p25SoftId(false),
+m_p25APRSEnabled(false),
+m_p25APRSSuffix(7U),
+m_p25APRSSymbol("/["),
+m_p25APRSComment("P25 via MMDVM"),
+m_p25APRSInterval(60U),
+m_p25APRSExpired(false),
 m_p25TXHang(5U),
 #endif
 m_p25ModeHang(10U),
@@ -233,6 +241,7 @@ m_nxdnEnabled(false),
 m_nxdnId(0U),
 m_nxdnRAN(1U),
 m_nxdnSelfOnly(false),
+m_nxdnWhiteList(),
 m_nxdnRemoteGateway(false),
 m_nxdnTXHang(5U),
 #endif
@@ -891,6 +900,17 @@ bool CConf::read()
 				m_fusionRemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_fusionSelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					if (::strlen(p) > 0U) {
+						for (unsigned int i = 0U; p[i] != 0; i++)
+							p[i] = ::toupper(p[i]);
+						m_fusionWhiteList.push_back(std::string(p));
+					}
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "TXHang") == 0)
 				m_fusionTXHang = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "ModeHang") == 0)
@@ -908,10 +928,31 @@ bool CConf::read()
 				m_p25OverrideUID = ::atoi(value) == 1;
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_p25SelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					unsigned int id = (unsigned int)::atoi(p);
+					if (id > 0U)
+						m_p25WhiteList.push_back(id);
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "RemoteGateway") == 0)
 				m_p25RemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "SoftId") == 0)
 				m_p25SoftId = ::atoi(value) == 1;
+			else if (::strcmp(key, "APRS") == 0)
+				m_p25APRSEnabled = ::atoi(value) == 1;
+			else if (::strcmp(key, "APRSSuffix") == 0)
+				m_p25APRSSuffix = (unsigned int)::atoi(value);
+			else if (::strcmp(key, "APRSSymbol") == 0)
+				m_p25APRSSymbol = value;
+			else if (::strcmp(key, "APRSComment") == 0)
+				m_p25APRSComment = value;
+			else if (::strcmp(key, "APRSInterval") == 0)
+				m_p25APRSInterval = (unsigned int)::atoi(value);
+			else if (::strcmp(key, "APRSExpired") == 0)
+				m_p25APRSExpired = ::atoi(value) == 1;
 			else if (::strcmp(key, "TXHang") == 0)
 				m_p25TXHang = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "ModeHang") == 0)
@@ -927,6 +968,15 @@ bool CConf::read()
 				m_nxdnRAN = (unsigned int)::atoi(value);
 			else if (::strcmp(key, "SelfOnly") == 0)
 				m_nxdnSelfOnly = ::atoi(value) == 1;
+			else if (::strcmp(key, "WhiteList") == 0) {
+				char* p = ::strtok(value, ",\r\n");
+				while (p != nullptr) {
+					unsigned int id = (unsigned int)::atoi(p);
+					if (id > 0U && id <= 65535U)
+						m_nxdnWhiteList.push_back(id);
+					p = ::strtok(nullptr, ",\r\n");
+				}
+			}
 			else if (::strcmp(key, "RemoteGateway") == 0)
 				m_nxdnRemoteGateway = ::atoi(value) == 1;
 			else if (::strcmp(key, "TXHang") == 0)
@@ -1753,6 +1803,11 @@ bool CConf::getFusionSelfOnly() const
 	return m_fusionSelfOnly;
 }
 
+std::vector<std::string> CConf::getFusionWhiteList() const
+{
+	return m_fusionWhiteList;
+}
+
 unsigned int CConf::getFusionModeHang() const
 {
 	return m_fusionModeHang;
@@ -1785,6 +1840,11 @@ bool CConf::getP25SelfOnly() const
 	return m_p25SelfOnly;
 }
 
+std::vector<unsigned int> CConf::getP25WhiteList() const
+{
+	return m_p25WhiteList;
+}
+
 bool CConf::getP25RemoteGateway() const
 {
 	return m_p25RemoteGateway;
@@ -1793,6 +1853,36 @@ bool CConf::getP25RemoteGateway() const
 bool CConf::getP25SoftId() const
 {
 	return m_p25SoftId;
+}
+
+bool CConf::getP25APRSEnabled() const
+{
+	return m_p25APRSEnabled;
+}
+
+unsigned int CConf::getP25APRSSuffix() const
+{
+	return m_p25APRSSuffix;
+}
+
+std::string CConf::getP25APRSSymbol() const
+{
+	return m_p25APRSSymbol;
+}
+
+std::string CConf::getP25APRSComment() const
+{
+	return m_p25APRSComment;
+}
+
+unsigned int CConf::getP25APRSInterval() const
+{
+	return m_p25APRSInterval;
+}
+
+bool CConf::getP25APRSExpired() const
+{
+	return m_p25APRSExpired;
 }
 
 unsigned int CConf::getP25TXHang() const
@@ -1825,6 +1915,11 @@ unsigned int CConf::getNXDNRAN() const
 bool CConf::getNXDNSelfOnly() const
 {
 	return m_nxdnSelfOnly;
+}
+
+std::vector<unsigned int> CConf::getNXDNWhiteList() const
+{
+	return m_nxdnWhiteList;
 }
 
 bool CConf::getNXDNRemoteGateway() const

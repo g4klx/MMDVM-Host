@@ -33,6 +33,7 @@
 #if defined(USE_YSF)
 
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -40,6 +41,9 @@ class CYSFControl {
 public:
 	CYSFControl(const std::string& callsign, bool selfOnly, CYSFNetwork* network, unsigned int timeout, bool duplex, bool lowDeviation, bool remoteGateway, CRSSIInterpolator* rssiMapper);
 	~CYSFControl();
+
+	// Callsigns let in as well as the station's own while Self Only is on.
+	void setWhiteList(const std::vector<std::string>& whiteList);
 
 	bool writeModem(unsigned char* data, unsigned int len);
 
@@ -55,6 +59,7 @@ private:
 	unsigned char*             m_callsign;
 	unsigned char*             m_selfCallsign;
 	bool                       m_selfOnly;
+	std::vector<std::string>   m_whiteList;
 	CYSFNetwork*               m_network;
 	bool                       m_duplex;
 	bool                       m_lowDeviation;

@@ -23,6 +23,7 @@
 
 #if defined(USE_NXDN)
 
+#include <algorithm>
 #include <cstdio>
 #include <cassert>
 #include <cstring>
@@ -48,6 +49,7 @@ CNXDNControl::CNXDNControl(unsigned int ran, unsigned int id, bool selfOnly, INX
 m_ran(ran),
 m_id(id),
 m_selfOnly(selfOnly),
+m_whiteList(),
 m_network(network),
 m_duplex(duplex),
 m_remoteGateway(remoteGateway),
@@ -235,7 +237,7 @@ bool CNXDNControl::processVoice(unsigned char usc, unsigned char option, unsigne
 		} else if (type == NXDN_MESSAGE_TYPE_VCALL) {
 			if ((m_rfState == RPT_RF_STATE::LISTENING) && m_selfOnly) {
 				unsigned short srcId = layer3.getSourceUnitId();
-				if (srcId != m_id) {
+				if (!isAllowed(srcId)) {
 					m_rfState = RPT_RF_STATE::REJECTED;
 					return true;
 				}
@@ -404,7 +406,7 @@ bool CNXDNControl::processVoice(unsigned char usc, unsigned char option, unsigne
 			bool grp = m_rfLayer3.getIsGroup();
 
 			if (m_selfOnly) {
-				if (srcId != m_id) {
+				if (!isAllowed(srcId)) {
 					m_rfState = RPT_RF_STATE::REJECTED;
 					return true;
 				}
@@ -624,7 +626,7 @@ bool CNXDNControl::processData(unsigned char option, unsigned char *data)
 		bool grp             = layer3.getIsGroup();
 
 		if (m_selfOnly) {
-			if (srcId != m_id)
+			if (!isAllowed(srcId))
 				return false;
 		}
 
@@ -1451,3 +1453,14 @@ void CNXDNControl::writeJSON(nlohmann::json& json, const char* source, const cha
 }
 
 #endif
+
+// With Self Only on: the station's own ID, or one on the white list.
+bool CNXDNControl::isAllowed(unsigned short srcId) const
+{
+	return (srcId == m_id) || (std::find(m_whiteList.begin(), m_whiteList.end(), (unsigned int)srcId) != m_whiteList.end());
+}
+
+void CNXDNControl::setWhiteList(const std::vector<unsigned int>& whiteList)
+{
+	m_whiteList = whiteList;
+}
