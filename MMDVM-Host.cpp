@@ -1164,6 +1164,23 @@ int CMMDVMHost::run()
 		if (transparentSocket != nullptr && len > 0U)
 			transparentSocket->write(data, len, transparentAddress, transparentAddrLen);
 
+#if defined(USE_DMR)
+		// DMR for the modem waits in a queue until the modem has room for
+		// it, so the end of a call is still on its way for a while after
+		// its last frame was queued. The hang times count from when the
+		// last of it has gone to the modem: if the transmitter were stopped,
+		// or DMR left, with some still queued, it would arrive afterwards
+		// and the modem, given DMR data, would start transmitting again
+		// with nothing left to stop it.
+		if (m_mode == MODE_DMR && m_modem->hasDMRQueued()) {
+			if (m_dmrTXTimer.isRunning())
+				m_dmrTXTimer.start();
+			if (dmrBeaconDurationTimer.isRunning())
+				dmrBeaconDurationTimer.start();
+			m_modeTimer.start();
+		}
+#endif
+
 		if (!m_fixedMode && !m_conf.getDMRTrunkingEnabled()) {
 			if (m_modeTimer.isRunning() && m_modeTimer.hasExpired())
 				setMode(MODE_IDLE);

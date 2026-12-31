@@ -134,6 +134,7 @@ public:
 #if defined(USE_DMR)
 	bool hasDMRSpace1() const;
 	bool hasDMRSpace2() const;
+	bool hasDMRQueued() const;
 #endif
 #if defined(USE_YSF)
 	bool hasYSFSpace() const;
