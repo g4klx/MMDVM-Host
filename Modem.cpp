@@ -1688,6 +1688,12 @@ bool CModem::hasDMRSpace2() const
 	return space > 1U;
 }
 
+// DMR waiting to go to the modem, on either slot.
+bool CModem::hasDMRQueued() const
+{
+	return !m_txDMRData1.isEmpty() || !m_txDMRData2.isEmpty();
+}
+
 bool CModem::writeDMRData1(const unsigned char* data, unsigned int length)
 {
 	if (m_txInhibit)
